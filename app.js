@@ -1,7 +1,7 @@
 'use strict';
 /* ================= Utility ================= */
 // Versione dell'app: deve essere uguale al contenuto di version.txt (va aumentata a ogni aggiornamento)
-const APP_VERSION = '3';
+const APP_VERSION = '4';
 const KEY = 'cit.data.v1';
 const $ = (s, r = document) => r.querySelector(s);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -369,6 +369,7 @@ function viewJob(j) {
         <button class="btn" data-a="addTime" data-id="60">+1 h</button>
         <button class="btn danger" data-a="resetTime">Azzera</button></div></div>
 
+    ${typeof photoSection === 'function' ? photoSection('job', j.id) : ''}
     ${typeof jobTodoSection === 'function' && j.status !== 'annullato' ? jobTodoSection(j) : ''}
     <div class="sec">Materiali usati</div>
     <div class="list">${mats.map(m => matItem(m, false)).join('') || '<div class="empty">Nessun materiale.</div>'}
@@ -570,6 +571,14 @@ function render() {
   const isMain = !S.jobId && !S.quoteId && !S.recap && !S.bollaId && !S.invId;
   $('#main').innerHTML = warn + (typeof trialBanner === 'function' ? trialBanner(isMain) : '') + timerBanner() + v.html;
   $('#fab').hidden = !!S.jobId || !!S.quoteId || !!S.recap || !!S.bollaId || !!S.invId || S.tab === 'riepilogo';
+  if (typeof phHydrate === 'function') phHydrate();
+}
+/** Tutte le immagini tenute a parte: allegati delle fatture e foto di lavori e bolle */
+function allAttIds() {
+  const ids = [];
+  for (const f of db.fatture || []) for (const a of f.att || []) if (a.id) ids.push(a.id);
+  for (const c of ['jobs', 'bolle']) for (const r of db[c] || []) for (const p of r.photos || []) if (p.id) ids.push(p.id);
+  return ids;
 }
 
 /* ================= Rubrica clienti =================
@@ -961,13 +970,17 @@ const A = {
     const j = getJob(id); if (!j) return;
     closeSwipe();
     if (!(await askConfirm('Eliminare questo lavoro?', `"${j.title || 'Lavoro'}"${j.client ? ' di ' + j.client : ''} verrà eliminato insieme ai materiali e alle note da ordinare collegati. Non si potrà più recuperare.`))) return;
+    // le foto restano alla bolla del lavoro, se c'è; altrimenti si eliminano
+    const bk = (db.bolle || []).find(b => b.jobId === id);
+    if (bk && j.photos && j.photos.length) bk.photos = (bk.photos || []).concat(j.photos);
+    else if (typeof phDropAll === 'function') phDropAll(j);
     db.materials = db.materials.filter(m => m.jobId !== id); db.todo = (db.todo || []).filter(t => t.jobId !== id); (db.bolle || []).forEach(b => { if (b.jobId === id) b.jobId = ''; }); db.jobs = db.jobs.filter(x => x !== j);
     save(); render(); toast('Lavoro eliminato');
   },
   hideInstall: () => { db.settings.hideInstall = true; save(); render(); },
   exportJson: async () => {
     const att = {};
-    for (const f of db.fatture || []) for (const a of f.att || []) if (a.id) { try { const d = await idbGet('att:' + a.id); if (d) att[a.id] = d; } catch (e) {} }
+    for (const id of allAttIds()) { try { const d = await idbGet('att:' + id); if (d) att[id] = d; } catch (e) {} }
     const ok = await shareFile(`backup-cantiere-${stamp()}.json`, JSON.stringify(Object.assign({}, db, { attData: att })), 'application/json');
     if (ok) { db.settings.lastBackup = Date.now(); save(); render(); }
   },

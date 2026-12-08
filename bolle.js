@@ -87,6 +87,7 @@ function viewBolla(b) {
     <div class="sec">Materiali utilizzati</div>
     <div class="list">${lines.map(l => `<div class="item"><div class="main"><div class="t" style="white-space:normal">${esc(l.desc)}</div></div><div class="r num">${numIn(num(l.qty)) || 1} ${esc(l.unit || 'pz')}</div></div>`).join('') || '<div class="empty">Nessun materiale.</div>'}</div>
     ${b.notes ? `<div class="card"><h3>Note</h3><div style="white-space:pre-wrap">${esc(b.notes)}</div></div>` : ''}
+    ${typeof photoSection === 'function' ? photoSection('bolla', b.id) : ''}
     <div class="sec">Firme</div>
     <div class="sigs">${sig(b.sigTech, 'Tecnico', 'signTech')}${sig(b.sigClient, 'Cliente', 'signClient')}</div>
     <button class="btn danger full" data-a="delBolla" data-id="${b.id}">Elimina bolla</button>`
@@ -304,7 +305,7 @@ function offerJobFromBolla(b) {
 }
 
 /* ---------- PDF ---------- */
-function bollaPdf(b, jspdf) {
+function bollaPdf(b, jspdf, photos = []) {
   const { jsPDF } = jspdf;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const B = biz(), M = 15, R = 195, BOTTOM = 277, ACC = [11, 99, 206];
@@ -371,6 +372,28 @@ function bollaPdf(b, jspdf) {
     doc.setDrawColor(140); doc.setLineWidth(0.3); doc.line(x, y + sh + 3, x + sw, y + sh + 3);
     font('normal', 8.5, 90); doc.text(pdfTx([who, s && s.at ? new Date(s.at).toLocaleDateString('it-IT') : ''].filter(Boolean).join(' · ')), x, y + sh + 7.5);
   });
+  y += sh + 14;
+  // documentazione fotografica (foto con "Nel PDF")
+  if (photos.length) {
+    const pw = (R - M - 8) / 2, maxH = 72;
+    need(30); font('bold', 9, ACC); doc.text('DOCUMENTAZIONE FOTOGRAFICA', M, y); y += 1.5;
+    doc.setDrawColor(220); doc.setLineWidth(0.3); doc.line(M, y, R, y); y += 5;
+    for (let i = 0; i < photos.length; i += 2) {
+      const row = photos.slice(i, i + 2).map(ph => {
+        let w = pw, h = pw * 0.75;
+        try { const pr = doc.getImageProperties(ph.data); h = w * pr.height / pr.width; if (h > maxH) { h = maxH; w = h * pr.width / pr.height; } } catch (e) {}
+        font('normal', 8.5, 70); return { ph, w, h, cap: wrap(ph.label, pw) };
+      });
+      const rh = Math.max(...row.map(r => r.h + 3 + r.cap.length * 3.8)) + 6;
+      need(rh);
+      row.forEach((r, k) => {
+        const x = M + k * (pw + 8);
+        try { doc.addImage(r.ph.data, 'JPEG', x + (pw - r.w) / 2, y, r.w, r.h); } catch (e) {}
+        font('normal', 8.5, 70); doc.text(r.cap, x + (pw - r.w) / 2, y + r.h + 4);
+      });
+      y += rh;
+    }
+  }
   // piè di pagina
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) { doc.setPage(i); font('normal', 8, 140); doc.text(pdfTx([B.name, 'Bolla di lavoro n. ' + (b.number || '')].filter(Boolean).join(' · ')), M, 289); doc.text(`Pagina ${i} di ${n}`, R, 289, { align: 'right' }); }
@@ -379,7 +402,7 @@ function bollaPdf(b, jspdf) {
 const bollaFileName = b => pdfTx(`Bolla ${String(b.number || '').replace(/\//g, '-')}${b.client ? ' ' + b.client : ''}`).replace(/[\\/:*?"<>|]+/g, '').trim() + '.pdf';
 async function makeBollaPdf(b) {
   let lib; try { lib = await loadJsPdf(); } catch (e) { alert('Non riesco a preparare il PDF. Apri l\'app una volta con internet attivo e riprova.'); return null; }
-  return bollaPdf(b, lib);
+  return bollaPdf(b, lib, await bollaPdfPhotos(b));
 }
 
 /* ---------- Azioni ---------- */
@@ -409,6 +432,7 @@ Object.assign(A, {
   delBolla: async id => {
     const b = getBolla(id); if (!b) return;
     if (!(await askConfirm('Eliminare questa bolla?', `Bolla n. ${b.number}${b.client ? ' di ' + b.client : ''}, con le firme. Non si potrà più recuperare.`))) return;
+    if (typeof phDropAll === 'function' && !(b.jobId && getJob(b.jobId))) phDropAll(b); // le foto di una bolla con lavoro restano nel lavoro
     db.bolle = db.bolle.filter(x => x !== b); save(); A.back(); toast('Bolla eliminata');
   },
   jobFromBolla: id => {

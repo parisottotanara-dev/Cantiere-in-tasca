@@ -185,10 +185,11 @@ function syEmailForm() {
    con un altro account, non li vede e non finiscono nel suo account. */
 async function syClearDevice() {
   const keep = { trade: db.settings.trade, trialStart: db.settings.trialStart, hideInstall: db.settings.hideInstall };
-  const att = []; for (const f of db.fatture || []) for (const a of f.att || []) if (a.id) att.push(a.id);
+  const att = allAttIds();
   db = normalize(); Object.assign(db.settings, keep);
   save();
-  for (const id of att) idbDel('att:' + id).catch(() => {});
+  for (const id of att) { idbDel('att:' + id).catch(() => {}); idbDel('th:' + id).catch(() => {}); }
+  if (typeof phThumbs !== 'undefined') phThumbs.clear();
   await idbDel('presync').catch(() => {}); SY.backupAt = 0;
 }
 async function syLogout() {
@@ -341,16 +342,27 @@ async function syPush() {
 const SY_CHUNK = 700000;
 async function syPushAtt() {
   const st = SY.st; st.att = st.att || {};
-  for (const f of db.fatture || []) for (const a of f.att || []) {
-    if (!a.id || st.att[a.id]) continue;
-    let d = null; try { d = await idbGet('att:' + a.id); } catch (e) {}
+  for (const id of allAttIds()) {
+    if (st.att[id]) continue;
+    let d = null; try { d = await idbGet('att:' + id); } catch (e) {}
     if (!d) continue;
     const n = Math.ceil(d.length / SY_CHUNK), b = SY.fs.batch(), col = syAttCol();
-    for (let i = 0; i < n; i++) b.set(col.doc(a.id + '_' + i), { d: d.slice(i * SY_CHUNK, (i + 1) * SY_CHUNK), n, i });
+    for (let i = 0; i < n; i++) b.set(col.doc(id + '_' + i), { d: d.slice(i * SY_CHUNK, (i + 1) * SY_CHUNK), n, i });
     await b.commit();
     if (SY.st !== st) return;
-    st.att[a.id] = 1; sySaveState();
+    st.att[id] = 1; sySaveState();
   }
+}
+/* Foto o allegato eliminato: si toglie anche dall'account */
+async function syDelAtt(id) {
+  if (!syncOn() || !SY.user) return;
+  delete SY.st.att[id]; sySaveState();
+  try {
+    const col = syAttCol(), d0 = await col.doc(id + '_0').get();
+    const n = d0.exists ? (d0.data().n || 1) : 0, b = SY.fs.batch();
+    for (let i = 0; i < n; i++) b.delete(col.doc(id + '_' + i));
+    if (n) await b.commit();
+  } catch (e) {}
 }
 async function syPullAtt(ids) {
   const st = SY.st; let got = 0;
@@ -366,11 +378,11 @@ async function syPullAtt(ids) {
       st.att[id] = 1; got++;
     } catch (e) {}
   }
-  if (got) sySaveState();
+  if (got) { sySaveState(); if (typeof phHydrate === 'function') phHydrate(); }
 }
 function syPullMissingAtt() {
   if (!syncOn()) return;
-  const ids = []; for (const f of db.fatture || []) for (const a of f.att || []) if (a.id && !SY.st.att[a.id]) ids.push(a.id);
+  const ids = allAttIds().filter(id => !SY.st.att[id]);
   if (ids.length) syPullAtt(ids);
 }
 
@@ -420,7 +432,7 @@ function syApply(docs) {
     if (cur) { Object.keys(cur).forEach(kk => delete cur[kk]); Object.assign(cur, r); }
     else { db[c].push(r); idx[c].set(id, r); }
     h[k] = rh; changed++;
-    if (c === 'fatture') for (const a of r.att || []) if (a.id && !st.att[a.id]) needAtt.push(a.id);
+    for (const a of (r.att || []).concat(r.photos || [])) if (a.id && !st.att[a.id]) needAtt.push(a.id);
   }
   sySaveState();
   if (changed) {

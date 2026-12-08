@@ -253,11 +253,11 @@ function makeZip(files) { // [{name, data: Uint8Array}] — archivio non compres
   e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cs, true); e.setUint32(16, off, true);
   return new Blob([...parts, ...central, new Uint8Array(e.buffer)], { type: 'application/zip' });
 }
-function shrinkImage(url, max) {
+function shrinkImage(url, max, q = 0.8) {
   return new Promise((res, rej) => {
     const img = new Image();
     img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.8)); };
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', q)); };
     img.onerror = rej; img.src = url;
   });
 }
@@ -496,7 +496,7 @@ async function invDownload(f, kind) {
   else if (kind === 'zip') {
     const enc = new TextEncoder(), files = [{ name: invXmlName(f), data: enc.encode(invXml(f)) }, { name: invPdfName(f), data: new Uint8Array(await invPdf(f, lib).arrayBuffer()) }];
     const b = f.bollaId && getBolla(f.bollaId);
-    if (b) files.push({ name: pdfTx(bollaFileName(b)).replace(/^Bolla/, 'Rapportino - Bolla'), data: new Uint8Array(await bollaPdf(b, lib).arrayBuffer()) });
+    if (b) files.push({ name: pdfTx(bollaFileName(b)).replace(/^Bolla/, 'Rapportino - Bolla'), data: new Uint8Array(await bollaPdf(b, lib, await bollaPdfPhotos(b)).arrayBuffer()) });
     for (const a of f.att || []) { const d = await attData(a); if (d) files.push({ name: 'Allegati/' + a.name.replace(/[\\/:*?"<>|]+/g, '_'), data: dataUrlBytes(d) }); }
     downloadBlob(makeZip(files), `Pacchetto ${invPdfName(f).replace(/\.pdf$/, '')}.zip`);
   }
