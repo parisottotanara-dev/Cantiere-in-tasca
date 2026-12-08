@@ -16,10 +16,16 @@ Nella pagina del lavoro e della bolla: **+ Prima**, **+ Durante**, **+ Dopo** (f
 - **Pagamenti a rate**: acconto e saldo (più eventuali SAL), in % dell'importo o in euro, con data prevista. Il saldo è quello che resta. Le rate da incassare compaiono in Agenda il giorno previsto e in Contabilità.
 - Quando una rata è incassata l'app propone la fattura: **fattura d'acconto (TD02)** per acconto e SAL, **fattura di saldo (TD01)** per la parte che resta, con il riferimento alle fatture d'acconto (DatiFattureCollegate).
 
+## Manutenzioni periodiche
+- Quando completi un lavoro l'app chiede se è **da ripetere** (6 mesi, 1 anno, 2 anni, altro): nasce una manutenzione con cliente, cosa fare, impianto e matricola. Si aggiungono anche a mano (Lavori → Manutenzioni periodiche → +).
+- In Agenda l'avviso **"Manutenzioni da fissare"** arriva 30 giorni prima (15 o 60 da Riepilogo).
+- Dalla manutenzione: Chiama, WhatsApp con il messaggio già scritto, **Fissa appuntamento** (crea il lavoro), Rimanda di 1 mese, Non la vuole più / Riattiva. Quando il lavoro fissato è completato la scadenza passa al giro successivo; sotto c'è lo storico degli interventi.
+
 ## File principali
 - `trades.js` — i 16 mestieri (colori, esempi, tipi di intervento, unità, articoli).
 - `welcome.js` — benvenuto, prova gratuita, blocco a prova finita.
 - `photos.js` — foto prima/durante/dopo di lavori e bolle.
+- `manut.js` — manutenzioni periodiche.
 - `cantieri.js` — giornate dei cantieri, pagamenti a rate, fatture d'acconto e di saldo.
 - `sync.js` + `firebase-config.js` — account e sincronizzazione (vedi GUIDA-ACCOUNT.md).
 - `app.js`, `preventivi.js`, `bolle.js`, `fatture.js`, `promemoria.js`, `dacomprare.js` — le funzioni dell'app.

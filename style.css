@@ -346,3 +346,8 @@ input,textarea,select,[contenteditable="true"]{-webkit-user-select:text;user-sel
 .ph-ctl .ph-n{margin-bottom:10px}
 /* Cantieri */
 .day-today{background:var(--accent-soft)}
+/* Manutenzioni */
+.mn-seg{margin-top:-8px}
+.badge{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--red);color:#fff;font-size:12px;font-weight:800}
+.mn-remind .remind-h{color:var(--accent)}
+.mn-msg{font:inherit;font-size:15px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text)}

@@ -1,7 +1,7 @@
 'use strict';
 /* ================= Utility ================= */
 // Versione dell'app: deve essere uguale al contenuto di version.txt (va aumentata a ogni aggiornamento)
-const APP_VERSION = '5';
+const APP_VERSION = '6';
 const KEY = 'cit.data.v1';
 const $ = (s, r = document) => r.querySelector(s);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -52,6 +52,7 @@ function normalize(d) {
     fatture: Array.isArray(d.fatture) ? d.fatture : [],
     materials: Array.isArray(d.materials) ? d.materials : [],
     moves: Array.isArray(d.moves) ? d.moves : [],
+    manut: Array.isArray(d.manut) ? d.manut : [],
     settings: Object.assign({ lastBackup: null, hideInstall: false }, d.settings || {})
   };
 }
@@ -329,7 +330,7 @@ function viewAgenda() {
     <button class="btn solid full" data-a="exportJson">Salva backup adesso</button></div>` : '';
   return {
     title: 'Agenda',
-    html: `${typeof remindersBanner === 'function' ? remindersBanner() : ''}${installHint}
+    html: `${typeof remindersBanner === 'function' ? remindersBanner() : ''}${typeof mnBanner === 'function' ? mnBanner() : ''}${installHint}
     <div class="card">${monthNav(`${MONTHS[m]} ${y}`, 'calPrev', 'calNext', 'calToday')}<div class="cal">${cells}</div></div>
     <div class="sec">${esc(fmtDateLong(S.day))}</div>
     <div class="list">${dayJobs.map(j => jobItem(j, false)).join('')}${dayRates.map(x => rateDueItem(x)).join('')}${dayJobs.length || dayRates.length ? '' : `<div class="empty">Nessun impegno.<br><button class="btn full" data-a="newJob">+ Aggiungi impegno</button></div>`}</div>
@@ -367,9 +368,11 @@ function viewLavori() {
   const unpaid = db.jobs.filter(isUnpaid);
   const f = [['tutti', 'Tutti'], ['programmati', 'Programmati'], ['completati', 'Completati'], ['incassare', `Da incassare${unpaid.length ? ' (' + unpaid.length + ')' : ''}`], ['importanti', '★ Importanti']];
   const sw = `<div class="seg big-seg"><button class="${S.lavMode === 'preventivi' ? 'on' : ''}" data-a="lavMode" data-id="preventivi">${ICON.doc} Preventivi</button>
-    <button class="${S.lavMode !== 'preventivi' && S.lavMode !== 'bolle' ? 'on' : ''}" data-a="lavMode" data-id="lavori">${ICON.calendar} Lavori</button>
-    <button class="${S.lavMode === 'bolle' ? 'on' : ''}" data-a="lavMode" data-id="bolle">📄 Bolle</button></div>`;
+    <button class="${!['preventivi', 'bolle', 'manut'].includes(S.lavMode) ? 'on' : ''}" data-a="lavMode" data-id="lavori">${ICON.calendar} Lavori</button>
+    <button class="${S.lavMode === 'bolle' ? 'on' : ''}" data-a="lavMode" data-id="bolle">📄 Bolle</button></div>
+    ${typeof viewManut === 'function' ? `<div class="seg big-seg mn-seg"><button class="${S.lavMode === 'manut' ? 'on' : ''}" data-a="lavMode" data-id="manut">🔁 Manutenzioni periodiche${mnDue().length ? ` <span class="badge">${mnDue().length}</span>` : ''}</button></div>` : ''}`;
   if (S.lavMode === 'preventivi') return { title: 'Lavori', html: sw + viewQuotes() };
+  if (S.lavMode === 'manut' && typeof viewManut === 'function') return { title: 'Lavori', html: sw + viewManut() };
   if (S.lavMode === 'bolle') return { title: 'Lavori', html: sw + viewBolle() };
   return {
     title: 'Lavori',
@@ -400,6 +403,8 @@ function viewJob(j) {
         ${j.status === 'programmato' && j.date >= today() && calState(j) !== 'ok' ? `<button class="btn" data-a="addToCal" data-id="${j.id}">${ICON.calendar} ${calState(j) === 'changed' ? 'Aggiorna nel Calendario' : 'Aggiungi al Calendario'}</button>` : ''}
         ${typeof jobBolla === 'function' ? (isMulti(j) ? jobBolle(j).map(b => `<button class="btn" data-a="openBolla" data-id="${b.id}">📄 Bolla n. ${esc(b.number)}</button>`).join('') + `<button class="btn" data-a="newBollaForJob" data-id="${j.id}">📄 ${jobBolle(j).length ? 'Nuova bolla (SAL / fine)' : 'Crea bolla di lavoro'}</button>`
           : `<button class="btn" data-a="newBollaForJob" data-id="${j.id}">📄 ${jobBolla(j) ? 'Bolla n. ' + esc(jobBolla(j).number) : 'Crea bolla di lavoro'}</button>`) : ''}
+        ${typeof getManut === 'function' && j.manutId && getManut(j.manutId) ? `<button class="btn" data-a="openManut" data-id="${j.manutId}">🔁 Manutenzione periodica</button>`
+          : typeof getManut === 'function' && j.status === 'completato' ? `<button class="btn" data-a="mnFromJob" data-id="${j.id}">🔁 Da ripetere…</button>` : ''}
         ${j.quoteId && getQuote(j.quoteId) ? `<button class="btn" data-a="openQuote" data-id="${j.quoteId}">${ICON.doc} Preventivo ${esc(getQuote(j.quoteId).number)}</button>` : ''}
         ${j.status === 'programmato' ? `<button class="btn green" data-a="completeJob" data-id="${j.id}">${ICON.check} Completato</button>` : ''}
       </div>
@@ -577,6 +582,7 @@ function viewRiepilogo() {
     <div class="card"><div class="small muted">${biz().name ? 'Intestazione: <b style="color:var(--text)">' + esc(biz().name) + '</b>' : 'Inserisci il tuo nome, P.IVA e contatti: compariranno in alto in ogni preventivo.'}</div>
       <button class="btn full" data-a="bizForm">Intestazione documenti</button></div>
     ${typeof tradeCard === 'function' ? tradeCard() : ''}
+    ${typeof mnLeadCard === 'function' ? mnLeadCard() : ''}
     ${typeof syncCard === 'function' ? syncCard() : ''}
     <div class="sec">Backup e dati</div>
     <div class="card">
@@ -604,7 +610,11 @@ function render() {
   let v;
   if (S.invId && typeof getInv === 'function' && !getInv(S.invId)) S.invId = null;
   if (S.bollaId && typeof getBolla === 'function' && !getBolla(S.bollaId)) S.bollaId = null;
-  if (S.invId) {
+  if (S.manutId && typeof getManut === 'function' && !getManut(S.manutId)) S.manutId = null;
+  if (typeof mnSync === 'function') mnSync();
+  if (S.manutId) {
+    v = viewManutOne(getManut(S.manutId));
+  } else if (S.invId) {
     v = viewInv(getInv(S.invId));
   } else if (S.bollaId) {
     v = viewBolla(getBolla(S.bollaId));
@@ -620,12 +630,12 @@ function render() {
     v = viewJob(j);
   } else v = VIEWS[S.tab]();
   $('#title').textContent = v.title;
-  $('#back').hidden = !S.jobId && !S.quoteId && !S.recap && !S.bollaId && !S.invId;
+  $('#back').hidden = !S.jobId && !S.quoteId && !S.recap && !S.bollaId && !S.invId && !S.manutId;
   const warn = (saveFailed || !storageWorks())
     ? `<div class="hint" style="background:var(--red-soft)"><b style="color:var(--red)">I dati non vengono salvati.</b> Probabilmente stai usando una finestra privata di Safari. Apri il link in una finestra normale di Safari, poi Condividi → "Aggiungi alla schermata Home" e usa sempre l'icona.</div>` : '';
-  const isMain = !S.jobId && !S.quoteId && !S.recap && !S.bollaId && !S.invId;
+  const isMain = !S.jobId && !S.quoteId && !S.recap && !S.bollaId && !S.invId && !S.manutId;
   $('#main').innerHTML = warn + (typeof trialBanner === 'function' ? trialBanner(isMain) : '') + timerBanner() + v.html;
-  $('#fab').hidden = !!S.jobId || !!S.quoteId || !!S.recap || !!S.bollaId || !!S.invId || S.tab === 'riepilogo';
+  $('#fab').hidden = !isMain || S.tab === 'riepilogo';
   if (typeof phHydrate === 'function') phHydrate();
 }
 /** Tutte le immagini tenute a parte: allegati delle fatture e foto di lavori e bolle */
@@ -931,8 +941,8 @@ function csvCell(v) { const s = String(v ?? ''); return /[;"\n]/.test(s) ? '"' +
 function toTop() { const m = $('#main'); if (m) m.scrollTop = 0; }
 /* Navigazione tra le pagine di dettaglio (lavoro, preventivo, bolla, fattura, pianificazione):
    "Indietro" torna alla pagina da cui si è arrivati. */
-const NO_DETAIL = { jobId: null, quoteId: null, bollaId: null, invId: null, recap: null };
-const curDetail = () => ({ jobId: S.jobId || null, quoteId: S.quoteId || null, bollaId: S.bollaId || null, invId: S.invId || null, recap: S.recap || null });
+const NO_DETAIL = { jobId: null, quoteId: null, bollaId: null, invId: null, recap: null, manutId: null };
+const curDetail = () => ({ jobId: S.jobId || null, quoteId: S.quoteId || null, bollaId: S.bollaId || null, invId: S.invId || null, recap: S.recap || null, manutId: S.manutId || null });
 function go(st, noRender) {
   const cur = curDetail();
   if (Object.values(cur).some(Boolean) && JSON.stringify(cur) !== JSON.stringify(Object.assign({}, NO_DETAIL, st))) { S.hist = (S.hist || []).concat([cur]).slice(-20); }
@@ -941,19 +951,20 @@ function go(st, noRender) {
 }
 const shiftMonth = (y, m, d) => { const t = new Date(y, m + d, 1); return [t.getFullYear(), t.getMonth()]; };
 const A = {
-  tab: id => { S.jobShow = S.matShow = S.qShow = S.bShow = 0; S.tab = id; S.hist = []; S.jobId = null; S.quoteId = null; S.recap = null; S.bollaId = null; S.invId = null; render(); toTop(); },
+  tab: id => { S.jobShow = S.matShow = S.qShow = S.bShow = 0; S.tab = id; S.hist = []; Object.assign(S, NO_DETAIL); render(); toTop(); },
   back: () => { Object.assign(S, NO_DETAIL, (S.hist || []).pop() || {}); render(); },
   openJob: id => go({ jobId: id }),
   fab: () => {
     if (S.tab === 'lavori' && S.lavMode === 'preventivi') quoteForm();
     else if (S.tab === 'lavori' && S.lavMode === 'bolle') bollaForm();
+    else if (S.tab === 'lavori' && S.lavMode === 'manut') mnForm();
     else if (S.tab === 'agenda' || S.tab === 'lavori') chooseCreate();
     else if (S.tab === 'soldi') S.moneyMode === 'fatt' ? invForm() : moveForm();
     else if (S.tab === 'materiali') S.matMode === 'todo' ? todoForm() : matForm();
   },
   newJob: () => jobForm(null, S.day),
   editJob: id => jobForm(getJob(id)),
-  completeJob: id => { const j = getJob(id); j.status = 'completato'; if (j.timerStart) A.timer(id, true); save(); render(); toast('Lavoro completato'); },
+  completeJob: id => { const j = getJob(id); j.status = 'completato'; if (j.timerStart) A.timer(id, true); save(); render(); toast('Lavoro completato'); if (typeof mnAskRepeat === 'function') setTimeout(() => mnAskRepeat(j), 400); },
   timer: (id, silent) => {
     const j = getJob(id);
     if (j.timerStart) {

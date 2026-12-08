@@ -20,7 +20,7 @@
    - Al primo accesso, se telefono e account hanno dati diversi, l'app chiede cosa fare.
      Prima salva da sola una copia dei dati del telefono (ripristinabile dalla sezione Account). */
 
-const SYNC_COLLS = ['jobs', 'quotes', 'todo', 'bolle', 'fatture', 'materials', 'moves'];
+const SYNC_COLLS = ['jobs', 'quotes', 'todo', 'bolle', 'fatture', 'materials', 'moves', 'manut'];
 const SY = {
   st: null,        // stato salvato sul telefono: { uid, email, h: {docId: impronta}, ts: {s,n}, att: {id:1} }
   user: null, auth: null, fs: null, ready: null, unsub: null,
@@ -49,9 +49,10 @@ function syRecHash(r) {
 function sySettings() {
   const s = db.settings, n = s.notif ? Object.assign({}, s.notif) : null;
   if (n) { delete n.seen; delete n.shown; }
-  return { biz: s.biz || null, notif: n, trade: s.trade || null };
+  return { biz: s.biz || null, notif: n, trade: s.trade || null, mnLead: s.mnLead || null };
 }
 function syApplySettings(o) {
+  if (o.mnLead) db.settings.mnLead = o.mnLead;
   if (o.trade) { db.settings.trade = o.trade; if (typeof applyTheme === 'function') applyTheme(); }
   if (o.biz) { const b = db.settings.biz || (db.settings.biz = {}); Object.keys(b).forEach(k => delete b[k]); Object.assign(b, o.biz); }
   if (o.notif) {
