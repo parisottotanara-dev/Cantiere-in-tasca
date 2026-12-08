@@ -181,13 +181,30 @@ function syEmailForm() {
     err.textContent = ''; alert(`Ti abbiamo mandato un'email a ${v.email} per scegliere una nuova password. Controlla anche nella posta indesiderata.`);
   }, e.currentTarget);
 }
+/* Toglie da questo dispositivo i dati dell'account (online restano): così chi entra dopo,
+   con un altro account, non li vede e non finiscono nel suo account. */
+async function syClearDevice() {
+  const keep = { trade: db.settings.trade, trialStart: db.settings.trialStart, hideInstall: db.settings.hideInstall };
+  const att = []; for (const f of db.fatture || []) for (const a of f.att || []) if (a.id) att.push(a.id);
+  db = normalize(); Object.assign(db.settings, keep);
+  save();
+  for (const id of att) idbDel('att:' + id).catch(() => {});
+  await idbDel('presync').catch(() => {}); SY.backupAt = 0;
+}
 async function syLogout() {
-  const n = SY.user ? syChanges().length : 0;
-  const msg = (n ? `ATTENZIONE: ${n} modific${n === 1 ? 'a non è ancora stata inviata' : 'he non sono ancora state inviate'} (manca la rete): se esci ora non arriveranno sugli altri dispositivi.\n\n` : '')
-    + 'I dati restano su questo dispositivo ma smettono di sincronizzarsi con gli altri.';
-  if (!(await askConfirm('Uscire dall\'account?', msg, 'Esci dall\'account', 'Annulla'))) return;
+  let n = SY.user ? syChanges().length : 0;
+  if (n && navigator.onLine !== false) { // prova a inviare le ultime modifiche prima di uscire
+    toast('Invio delle ultime modifiche…');
+    await Promise.race([syPush(), new Promise(r => setTimeout(r, 8000))]);
+    n = SY.user ? syChanges().length : 0;
+  }
+  const msg = n
+    ? `ATTENZIONE: ${n} modific${n === 1 ? 'a non è ancora stata inviata' : 'he non sono ancora state inviate'} all'account (manca la rete). Se esci ora andranno perse: meglio aspettare di avere campo e riprovare.`
+    : 'I tuoi dati restano al sicuro nell\'account e vengono tolti da questo dispositivo. Rientrando con lo stesso account li ritrovi tutti.';
+  if (!(await askConfirm('Uscire dall\'account?', msg, n ? 'Esci comunque' : 'Esci dall\'account', 'Annulla'))) return;
   syUnlisten(); SY.st = null; await sySaveState(true);
   try { if (SY.auth) await SY.auth.signOut(); } catch (e) {}
+  await syClearDevice();
   syStatus('off'); render(); toast('Sei uscito dall\'account');
 }
 
@@ -222,9 +239,13 @@ async function syLink(u) {
   try {
     if (!dbReady) await new Promise(r => { const w = () => dbReady ? r() : setTimeout(w, 200); w(); });
     flushSave();
-    // Copia di sicurezza dei dati di questo dispositivo, prima di qualsiasi scelta
-    SY.backupAt = Date.now();
-    await idbSet('presync', JSON.stringify({ at: SY.backupAt, email: st.email, data: db }));
+    // Dati rimasti di un ALTRO account (es. uscita non completata): non vanno mai nel nuovo account
+    if (db.settings.owner && db.settings.owner !== u.uid) await syClearDevice();
+    else {
+      // Copia di sicurezza dei dati di questo dispositivo (prova senza account), prima di qualsiasi scelta
+      SY.backupAt = Date.now();
+      await idbSet('presync', JSON.stringify({ at: SY.backupAt, email: st.email, data: db }));
+    }
     SY.st = st; // serve a syItems()
     const snap = await syItems().get({ source: 'server' });
     const rem = new Map();
@@ -255,6 +276,7 @@ async function syLink(u) {
     if (!nRem) st.h = {};
     SY.linking = false;
     await sySaveState(true);
+    db.settings.owner = u.uid; // da ora i dati di questo dispositivo appartengono a questo account
     save(); render();
     toast('Collegato all\'account ✓');
     syListen();
@@ -287,6 +309,7 @@ async function syPush() {
   if (SY.busy) { SY.dirty = true; return; }
   SY.busy = true; SY.dirty = false;
   const st = SY.st;
+  if (db.settings.owner !== st.uid) db.settings.owner = st.uid; // anche dopo "Cancella tutto" o un ripristino
   try {
     await syPushAtt();
     const ops = syChanges(), TS = firebase.firestore.FieldValue.serverTimestamp(), col = syItems();
