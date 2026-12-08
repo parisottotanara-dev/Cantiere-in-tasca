@@ -337,7 +337,7 @@ input,textarea,select,[contenteditable="true"]{-webkit-user-select:text;user-sel
 .ph-top{display:flex;align-items:center;justify-content:space-between;padding:6px 16px;font-size:15px}
 .ph-top .link{color:#fff}
 .ph-img{flex:1;min-height:0;position:relative;display:grid;place-items:center}
-.ph-img img{max-width:100%;max-height:100%;object-fit:contain}
+.ph-img img{position:absolute;inset:0;margin:auto;max-width:100%;max-height:100%;object-fit:contain}
 .ph-miss{padding:30px;text-align:center;color:#bbb}
 .ph-nav{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:64px;font-size:40px;color:#fff;background:rgba(0,0,0,.35);border-radius:10px}
 .ph-nav.l{left:6px}.ph-nav.r{right:6px}
@@ -351,3 +351,13 @@ input,textarea,select,[contenteditable="true"]{-webkit-user-select:text;user-sel
 .badge{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--red);color:#fff;font-size:12px;font-weight:800}
 .mn-remind .remind-h{color:var(--accent)}
 .mn-msg{font:inherit;font-size:15px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text)}
+/* Dichiarazione di conformità: foglio per disegnare lo schema */
+.dc-pad{position:fixed;inset:0;z-index:70;background:var(--bg);display:flex;flex-direction:column;padding:calc(var(--safe-t) + 4px) 10px calc(var(--safe-b) + 8px)}
+.dc-top{display:flex;align-items:center;justify-content:space-between;padding:6px 6px 8px;font-size:16px}
+.dc-tools{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px}
+.dc-tools .btn{flex:1 1 auto;padding:8px 6px;font-size:14px;white-space:nowrap}
+.dc-tools .btn.on{background:var(--accent);color:var(--on-accent,#fff)}
+.dc-area{flex:1;min-height:0;position:relative;background-color:#fff;background-image:linear-gradient(#e6ebf1 1px,transparent 1px),linear-gradient(90deg,#e6ebf1 1px,transparent 1px);background-size:20px 20px;border-radius:12px;border:1px solid var(--line);overflow:hidden}
+.dc-area canvas{position:absolute;left:0;top:0;touch-action:none}
+.dc-hint{position:absolute;left:20px;right:20px;top:40%;text-align:center;color:#8d96a1;font-size:15px;pointer-events:none}
+.mn-seg button{min-width:0}

@@ -1,7 +1,7 @@
 'use strict';
 /* ================= Utility ================= */
 // Versione dell'app: deve essere uguale al contenuto di version.txt (va aumentata a ogni aggiornamento)
-const APP_VERSION = '6';
+const APP_VERSION = '7';
 const KEY = 'cit.data.v1';
 const $ = (s, r = document) => r.querySelector(s);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -53,6 +53,7 @@ function normalize(d) {
     materials: Array.isArray(d.materials) ? d.materials : [],
     moves: Array.isArray(d.moves) ? d.moves : [],
     manut: Array.isArray(d.manut) ? d.manut : [],
+    dico: Array.isArray(d.dico) ? d.dico : [],
     settings: Object.assign({ lastBackup: null, hideInstall: false }, d.settings || {})
   };
 }
@@ -330,7 +331,7 @@ function viewAgenda() {
     <button class="btn solid full" data-a="exportJson">Salva backup adesso</button></div>` : '';
   return {
     title: 'Agenda',
-    html: `${typeof remindersBanner === 'function' ? remindersBanner() : ''}${typeof mnBanner === 'function' ? mnBanner() : ''}${installHint}
+    html: `${typeof remindersBanner === 'function' ? remindersBanner() : ''}${typeof mnBanner === 'function' ? mnBanner() : ''}${typeof dicoBanner === 'function' ? dicoBanner() : ''}${installHint}
     <div class="card">${monthNav(`${MONTHS[m]} ${y}`, 'calPrev', 'calNext', 'calToday')}<div class="cal">${cells}</div></div>
     <div class="sec">${esc(fmtDateLong(S.day))}</div>
     <div class="list">${dayJobs.map(j => jobItem(j, false)).join('')}${dayRates.map(x => rateDueItem(x)).join('')}${dayJobs.length || dayRates.length ? '' : `<div class="empty">Nessun impegno.<br><button class="btn full" data-a="newJob">+ Aggiungi impegno</button></div>`}</div>
@@ -368,11 +369,12 @@ function viewLavori() {
   const unpaid = db.jobs.filter(isUnpaid);
   const f = [['tutti', 'Tutti'], ['programmati', 'Programmati'], ['completati', 'Completati'], ['incassare', `Da incassare${unpaid.length ? ' (' + unpaid.length + ')' : ''}`], ['importanti', '★ Importanti']];
   const sw = `<div class="seg big-seg"><button class="${S.lavMode === 'preventivi' ? 'on' : ''}" data-a="lavMode" data-id="preventivi">${ICON.doc} Preventivi</button>
-    <button class="${!['preventivi', 'bolle', 'manut'].includes(S.lavMode) ? 'on' : ''}" data-a="lavMode" data-id="lavori">${ICON.calendar} Lavori</button>
+    <button class="${!['preventivi', 'bolle', 'manut', 'dico'].includes(S.lavMode) || (S.lavMode === 'dico' && !(typeof dicoOn === 'function' && dicoOn())) ? 'on' : ''}" data-a="lavMode" data-id="lavori">${ICON.calendar} Lavori</button>
     <button class="${S.lavMode === 'bolle' ? 'on' : ''}" data-a="lavMode" data-id="bolle">📄 Bolle</button></div>
-    ${typeof viewManut === 'function' ? `<div class="seg big-seg mn-seg"><button class="${S.lavMode === 'manut' ? 'on' : ''}" data-a="lavMode" data-id="manut">🔁 Manutenzioni periodiche${mnDue().length ? ` <span class="badge">${mnDue().length}</span>` : ''}</button></div>` : ''}`;
+    ${typeof viewManut === 'function' ? `<div class="seg big-seg mn-seg"><button class="${S.lavMode === 'manut' ? 'on' : ''}" data-a="lavMode" data-id="manut">🔁 ${typeof dicoOn === 'function' && dicoOn() ? 'Manutenzioni' : 'Manutenzioni periodiche'}${mnDue().length ? ` <span class="badge">${mnDue().length}</span>` : ''}</button>${typeof dicoSegBtn === 'function' ? dicoSegBtn() : ''}</div>` : ''}`;
   if (S.lavMode === 'preventivi') return { title: 'Lavori', html: sw + viewQuotes() };
   if (S.lavMode === 'manut' && typeof viewManut === 'function') return { title: 'Lavori', html: sw + viewManut() };
+  if (S.lavMode === 'dico' && typeof viewDicoList === 'function' && dicoOn()) return { title: 'Lavori', html: sw + viewDicoList() };
   if (S.lavMode === 'bolle') return { title: 'Lavori', html: sw + viewBolle() };
   return {
     title: 'Lavori',
@@ -405,6 +407,7 @@ function viewJob(j) {
           : `<button class="btn" data-a="newBollaForJob" data-id="${j.id}">📄 ${jobBolla(j) ? 'Bolla n. ' + esc(jobBolla(j).number) : 'Crea bolla di lavoro'}</button>`) : ''}
         ${typeof getManut === 'function' && j.manutId && getManut(j.manutId) ? `<button class="btn" data-a="openManut" data-id="${j.manutId}">🔁 Manutenzione periodica</button>`
           : typeof getManut === 'function' && j.status === 'completato' ? `<button class="btn" data-a="mnFromJob" data-id="${j.id}">🔁 Da ripetere…</button>` : ''}
+        ${typeof dicoJobBtn === 'function' ? dicoJobBtn(j) : ''}
         ${j.quoteId && getQuote(j.quoteId) ? `<button class="btn" data-a="openQuote" data-id="${j.quoteId}">${ICON.doc} Preventivo ${esc(getQuote(j.quoteId).number)}</button>` : ''}
         ${j.status === 'programmato' ? `<button class="btn green" data-a="completeJob" data-id="${j.id}">${ICON.check} Completato</button>` : ''}
       </div>
@@ -583,6 +586,7 @@ function viewRiepilogo() {
       <button class="btn full" data-a="bizForm">Intestazione documenti</button></div>
     ${typeof tradeCard === 'function' ? tradeCard() : ''}
     ${typeof mnLeadCard === 'function' ? mnLeadCard() : ''}
+    ${typeof dicoCard === 'function' ? dicoCard() : ''}
     ${typeof syncCard === 'function' ? syncCard() : ''}
     <div class="sec">Backup e dati</div>
     <div class="card">
@@ -611,8 +615,11 @@ function render() {
   if (S.invId && typeof getInv === 'function' && !getInv(S.invId)) S.invId = null;
   if (S.bollaId && typeof getBolla === 'function' && !getBolla(S.bollaId)) S.bollaId = null;
   if (S.manutId && typeof getManut === 'function' && !getManut(S.manutId)) S.manutId = null;
+  if (S.dicoId && typeof getDico === 'function' && !getDico(S.dicoId)) S.dicoId = null;
   if (typeof mnSync === 'function') mnSync();
-  if (S.manutId) {
+  if (S.dicoId) {
+    v = viewDico(getDico(S.dicoId));
+  } else if (S.manutId) {
     v = viewManutOne(getManut(S.manutId));
   } else if (S.invId) {
     v = viewInv(getInv(S.invId));
@@ -630,20 +637,27 @@ function render() {
     v = viewJob(j);
   } else v = VIEWS[S.tab]();
   $('#title').textContent = v.title;
-  $('#back').hidden = !S.jobId && !S.quoteId && !S.recap && !S.bollaId && !S.invId && !S.manutId;
+  $('#back').hidden = !S.jobId && !S.quoteId && !S.recap && !S.bollaId && !S.invId && !S.manutId && !S.dicoId;
   const warn = (saveFailed || !storageWorks())
     ? `<div class="hint" style="background:var(--red-soft)"><b style="color:var(--red)">I dati non vengono salvati.</b> Probabilmente stai usando una finestra privata di Safari. Apri il link in una finestra normale di Safari, poi Condividi → "Aggiungi alla schermata Home" e usa sempre l'icona.</div>` : '';
-  const isMain = !S.jobId && !S.quoteId && !S.recap && !S.bollaId && !S.invId && !S.manutId;
+  const isMain = !S.jobId && !S.quoteId && !S.recap && !S.bollaId && !S.invId && !S.manutId && !S.dicoId;
   $('#main').innerHTML = warn + (typeof trialBanner === 'function' ? trialBanner(isMain) : '') + timerBanner() + v.html;
   $('#fab').hidden = !isMain || S.tab === 'riepilogo';
   if (typeof phHydrate === 'function') phHydrate();
 }
-/** Tutte le immagini tenute a parte: allegati delle fatture e foto di lavori e bolle */
+/** Immagini e file tenuti a parte di una scheda (fattura, lavoro, bolla, dichiarazione) */
+function recAttIds(r) {
+  const ids = [];
+  for (const a of [...(r.att || []), ...(r.photos || []), ...(r.schema || []), r.progettoAtt, r.snap && r.snap.dcTimbro, r.snap && r.snap.dcVisura]) if (a && a.id) ids.push(a.id);
+  return ids;
+}
+/** Tutte le immagini tenute a parte: allegati delle fatture, foto di lavori e bolle, schemi, timbro e visura */
 function allAttIds() {
   const ids = [];
-  for (const f of db.fatture || []) for (const a of f.att || []) if (a.id) ids.push(a.id);
-  for (const c of ['jobs', 'bolle']) for (const r of db[c] || []) for (const p of r.photos || []) if (p.id) ids.push(p.id);
-  return ids;
+  for (const c of ['fatture', 'jobs', 'bolle', 'dico']) for (const r of db[c] || []) ids.push(...recAttIds(r));
+  const B = db.settings.biz || {};
+  for (const a of [B.dcTimbro, B.dcVisura]) if (a && a.id) ids.push(a.id);
+  return [...new Set(ids)];
 }
 
 /* ================= Rubrica clienti =================
@@ -941,8 +955,8 @@ function csvCell(v) { const s = String(v ?? ''); return /[;"\n]/.test(s) ? '"' +
 function toTop() { const m = $('#main'); if (m) m.scrollTop = 0; }
 /* Navigazione tra le pagine di dettaglio (lavoro, preventivo, bolla, fattura, pianificazione):
    "Indietro" torna alla pagina da cui si è arrivati. */
-const NO_DETAIL = { jobId: null, quoteId: null, bollaId: null, invId: null, recap: null, manutId: null };
-const curDetail = () => ({ jobId: S.jobId || null, quoteId: S.quoteId || null, bollaId: S.bollaId || null, invId: S.invId || null, recap: S.recap || null, manutId: S.manutId || null });
+const NO_DETAIL = { jobId: null, quoteId: null, bollaId: null, invId: null, recap: null, manutId: null, dicoId: null };
+const curDetail = () => ({ jobId: S.jobId || null, quoteId: S.quoteId || null, bollaId: S.bollaId || null, invId: S.invId || null, recap: S.recap || null, manutId: S.manutId || null, dicoId: S.dicoId || null });
 function go(st, noRender) {
   const cur = curDetail();
   if (Object.values(cur).some(Boolean) && JSON.stringify(cur) !== JSON.stringify(Object.assign({}, NO_DETAIL, st))) { S.hist = (S.hist || []).concat([cur]).slice(-20); }
@@ -958,6 +972,7 @@ const A = {
     if (S.tab === 'lavori' && S.lavMode === 'preventivi') quoteForm();
     else if (S.tab === 'lavori' && S.lavMode === 'bolle') bollaForm();
     else if (S.tab === 'lavori' && S.lavMode === 'manut') mnForm();
+    else if (S.tab === 'lavori' && S.lavMode === 'dico' && typeof dicoOn === 'function' && dicoOn()) A.dicoNew();
     else if (S.tab === 'agenda' || S.tab === 'lavori') chooseCreate();
     else if (S.tab === 'soldi') S.moneyMode === 'fatt' ? invForm() : moveForm();
     else if (S.tab === 'materiali') S.matMode === 'todo' ? todoForm() : matForm();

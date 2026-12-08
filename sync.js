@@ -20,7 +20,7 @@
    - Al primo accesso, se telefono e account hanno dati diversi, l'app chiede cosa fare.
      Prima salva da sola una copia dei dati del telefono (ripristinabile dalla sezione Account). */
 
-const SYNC_COLLS = ['jobs', 'quotes', 'todo', 'bolle', 'fatture', 'materials', 'moves', 'manut'];
+const SYNC_COLLS = ['jobs', 'quotes', 'todo', 'bolle', 'fatture', 'materials', 'moves', 'manut', 'dico'];
 const SY = {
   st: null,        // stato salvato sul telefono: { uid, email, h: {docId: impronta}, ts: {s,n}, att: {id:1} }
   user: null, auth: null, fs: null, ready: null, unsub: null,
@@ -49,12 +49,13 @@ function syRecHash(r) {
 function sySettings() {
   const s = db.settings, n = s.notif ? Object.assign({}, s.notif) : null;
   if (n) { delete n.seen; delete n.shown; }
-  return { biz: s.biz || null, notif: n, trade: s.trade || null, mnLead: s.mnLead || null };
+  return { biz: s.biz || null, notif: n, trade: s.trade || null, mnLead: s.mnLead || null, dicoOn: typeof s.dicoOn === 'boolean' ? s.dicoOn : null };
 }
 function syApplySettings(o) {
   if (o.mnLead) db.settings.mnLead = o.mnLead;
+  if (typeof o.dicoOn === 'boolean') db.settings.dicoOn = o.dicoOn;
   if (o.trade) { db.settings.trade = o.trade; if (typeof applyTheme === 'function') applyTheme(); }
-  if (o.biz) { const b = db.settings.biz || (db.settings.biz = {}); Object.keys(b).forEach(k => delete b[k]); Object.assign(b, o.biz); }
+  if (o.biz) { const b = db.settings.biz || (db.settings.biz = {}); Object.keys(b).forEach(k => delete b[k]); Object.assign(b, o.biz); setTimeout(syPullMissingAtt, 0); } // timbro e visura
   if (o.notif) {
     const n = db.settings.notif || (db.settings.notif = {}), seen = n.seen, shown = n.shown;
     Object.keys(n).forEach(k => delete n[k]); Object.assign(n, o.notif);
@@ -433,7 +434,7 @@ function syApply(docs) {
     if (cur) { Object.keys(cur).forEach(kk => delete cur[kk]); Object.assign(cur, r); }
     else { db[c].push(r); idx[c].set(id, r); }
     h[k] = rh; changed++;
-    for (const a of (r.att || []).concat(r.photos || [])) if (a.id && !st.att[a.id]) needAtt.push(a.id);
+    for (const id of recAttIds(r)) if (!st.att[id]) needAtt.push(id);
   }
   sySaveState();
   if (changed) {

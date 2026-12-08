@@ -336,6 +336,7 @@ function bizForm() {
           const t = B0.techSigs.find(x => x.id === d.dataset.tdel);
           if (!(await askConfirm('Eliminare questa firma?', `La firma di ${t.name} non verrà più proposta. Le bolle già firmate la conservano.`))) return;
           db.bolle.forEach(b => { if (b.sigTech && b.sigTech.ref === t.id) b.sigTech = { v: t.v, name: t.name, at: b.sigTech.at }; }); // le bolle già firmate restano firmate
+          if (typeof dicoSigUnref === 'function') dicoSigUnref(t);
           B0.techSigs = B0.techSigs.filter(x => x !== t); save(); draw();
         }
         if (t1) { const i = B0.techSigs.findIndex(x => x.id === t1.dataset.tfirst); B0.techSigs.unshift(B0.techSigs.splice(i, 1)[0]); save(); draw(); }

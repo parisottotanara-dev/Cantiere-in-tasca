@@ -21,15 +21,27 @@ Nella pagina del lavoro e della bolla: **+ Prima**, **+ Durante**, **+ Dopo** (f
 - In Agenda l'avviso **"Manutenzioni da fissare"** arriva 30 giorni prima (15 o 60 da Riepilogo).
 - Dalla manutenzione: Chiama, WhatsApp con il messaggio già scritto, **Fissa appuntamento** (crea il lavoro), Rimanda di 1 mese, Non la vuole più / Riattiva. Quando il lavoro fissato è completato la scadenza passa al giro successivo; sotto c'è lo storico degli interventi.
 
+## Dichiarazione di conformità (D.M. 37/2008)
+- Per chi fa impianti (idraulico, elettricista, termotecnico, antennista, fotovoltaico, fabbro, lattoniere, isolamenti, altro); per gli altri mestieri si accende da Riepilogo → "Dichiarazioni di conformità".
+- **Dati dell'impresa una volta sola** (Riepilogo): registro imprese e/o albo artigiani, responsabile tecnico, lettere abilitate (art. 1, a–g), settore, **timbro** (foto) e **visura camerale** o certificato dei requisiti (PDF o foto).
+- Si crea dalla pagina della **bolla** o del **lavoro** ("📋 Dichiarazione di conformità": committente, indirizzo, descrizione e materiali già compilati), oppure da Lavori → Dichiarazioni → +.
+- Nella dichiarazione: tipo di impianto (lettere), nuovo/trasformazione/ampliamento/manutenzione straordinaria/altro, tipo di gas o potenza impegnabile, norma tecnica, luogo, proprietario, uso dell'edificio, progetto (schema del responsabile tecnico o progetto di un professionista con file allegato), **relazione dei materiali** (marca e modello, conformità), **schema disegnato col dito** (con scritte) o in foto, firme del responsabile tecnico e del dichiarante (anche le firme predefinite).
+- **Controlli** come per le fatture: non si emette se manca qualcosa. All'emissione prende il numero (1/2026, 2/2026…) e si blocca; i dati dell'impresa vengono "fotografati". Per correggerla: "Correggi con una nuova dichiarazione", che riporta "Sostituisce la dichiarazione n. …".
+- **Un solo PDF** sul modello dell'Allegato I: dichiarazione, legenda, relazione dei materiali, schemi, progetto e visura (i PDF allegati vengono uniti in fondo).
+- Promemoria per il **deposito in Comune** entro 30 giorni (art. 11), quando serve: elenco "Da depositare" e avviso in Agenda.
+- Avviso nell'app: la responsabilità resta dell'impresa; consigliato far controllare un esempio da CNA/Confartigianato.
+
 ## File principali
 - `trades.js` — i 16 mestieri (colori, esempi, tipi di intervento, unità, articoli).
 - `welcome.js` — benvenuto, prova gratuita, blocco a prova finita.
 - `photos.js` — foto prima/durante/dopo di lavori e bolle.
 - `manut.js` — manutenzioni periodiche.
+- `dico.js` — dichiarazione di conformità (modulo, schema col dito, PDF Allegato I).
 - `cantieri.js` — giornate dei cantieri, pagamenti a rate, fatture d'acconto e di saldo.
 - `sync.js` + `firebase-config.js` — account e sincronizzazione (vedi GUIDA-ACCOUNT.md).
 - `app.js`, `preventivi.js`, `bolle.js`, `fatture.js`, `promemoria.js`, `dacomprare.js` — le funzioni dell'app.
 
 ## Librerie
 - [jsPDF](https://github.com/parallax/jsPDF) 2.5.2 (licenza MIT, in `vendor/`) per i PDF.
+- [pdf-lib](https://github.com/Hopding/pdf-lib) 1.17.1 (licenza MIT, in `vendor/`) per unire al PDF della dichiarazione la visura e il progetto in PDF.
 - [Firebase JS SDK](https://github.com/firebase/firebase-js-sdk) 11.10.0 (licenza Apache 2.0, in `vendor/`) per account e sincronizzazione.
