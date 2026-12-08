@@ -30,6 +30,8 @@ const invYear = f => (f.date || today()).slice(0, 4);
 const invLabel = f => f.num ? `${f.num}/${invYear(f)}` : 'Bozza';
 const locked = f => ['commercialista', 'emessa'].includes(f.status);
 const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+/** Nome del documento: fattura, fattura d'acconto (TD02), nota di credito (TD04) */
+const invKind = f => f.tipoDoc === 'TD04' ? 'Nota di credito' : f.tipoDoc === 'TD02' ? "Fattura d'acconto" : 'Fattura';
 
 /* ---------- Calcoli ---------- */
 function invTotals(f) {
@@ -139,7 +141,8 @@ function invXml(f) {
     + `${isNatura(r.iva) ? '' : '<EsigibilitaIVA>I</EsigibilitaIVA>'}${isNatura(r.iva) ? tag('RiferimentoNormativo', xE(NATURA_RIF[r.iva])) : ''}</DatiRiepilogo>`).join('');
   const pag = f.pay ? `<DatiPagamento><CondizioniPagamento>TP02</CondizioniPagamento><DettaglioPagamento><ModalitaPagamento>${f.pay}</ModalitaPagamento>`
     + `${tag('DataScadenzaPagamento', f.scadenza || '')}<ImportoPagamento>${xN(T.tot)}</ImportoPagamento>${f.pay === 'MP05' && B.iban ? tag('IBAN', B.iban.replace(/\s/g, '')) : ''}</DettaglioPagamento></DatiPagamento>` : '';
-  const coll = f.tipoDoc === 'TD04' && f.ref ? `<DatiFattureCollegate><IdDocumento>${xE(f.ref.num)}</IdDocumento>${tag('Data', f.ref.date)}</DatiFattureCollegate>` : '';
+  const refs = (f.tipoDoc === 'TD04' && f.ref ? [f.ref] : []).concat(f.refs || []); // nota di credito → fattura stornata; saldo → fatture d'acconto
+  const coll = refs.map(r => `<DatiFattureCollegate><IdDocumento>${xE(r.num)}</IdDocumento>${tag('Data', r.date)}</DatiFattureCollegate>`).join('');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <p:FatturaElettronica versione="FPR12" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:p="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2 http://www.fatturapa.gov.it/export/fatturazione/sdi/fatturapa/v1.2/Schema_del_file_xml_FatturaPA_versione_1.2.xsd">
 <FatturaElettronicaHeader>
@@ -156,7 +159,7 @@ ${pag}
 `;
 }
 const invXmlName = f => `IT${biz().piva}_${f.prog || '00001'}.xml`;
-const invPdfName = f => pdfTx(`${f.tipoDoc === 'TD04' ? 'Nota di credito' : 'Fattura'} ${invLabel(f).replace('/', '-')}${invClientName(f) ? ' ' + invClientName(f) : ''}`).replace(/[\\/:*?"<>|]+/g, '').trim() + '.pdf';
+const invPdfName = f => pdfTx(`${f.tipoDoc === 'TD02' ? 'Fattura acconto' : invKind(f)} ${invLabel(f).replace('/', '-')}${invClientName(f) ? ' ' + invClientName(f) : ''}`).replace(/[\\/:*?"<>|]+/g, '').trim() + '.pdf';
 const invClientName = f => f.clTipo === 'azienda' ? (f.clRagione || '') : [f.clNome, f.clCognome].filter(Boolean).join(' ');
 /** Progressivo del file (5 caratteri, diverso a ogni generazione) */
 function nextProg() { const s = db.settings; s.invProg = (s.invProg || 0) + 1; return s.invProg.toString(36).toUpperCase().padStart(5, '0'); }
@@ -175,7 +178,7 @@ function invPdf(f, jspdf) {
   font('normal', 9, 80); let hy = y + 12;
   [B.name && emName && B.name !== emName ? emName : '', fmtAddr(B), 'P.IVA ' + (B.piva || '') + (B.cf ? '  ·  C.F. ' + B.cf : ''), [B.phone && 'Tel. ' + B.phone, B.email].filter(Boolean).join('  ·  ')]
     .filter(Boolean).forEach(l => { doc.text(pdfTx(l), M, hy); hy += 4.3; });
-  font('bold', 18, ACC); doc.text(f.tipoDoc === 'TD04' ? 'NOTA DI CREDITO' : 'FATTURA', R, y + 6, { align: 'right' });
+  font('bold', 18, ACC); doc.text(pdfTx(invKind(f).toUpperCase()), R, y + 6, { align: 'right' });
   font('normal', 10, 40); doc.text(pdfTx(`N. ${invLabel(f)}`), R, y + 12, { align: 'right' }); doc.text('Data: ' + fmtD(f.date), R, y + 17, { align: 'right' });
   y = Math.max(hy, y + 20) + 3; doc.setDrawColor(...ACC); doc.setLineWidth(0.7); doc.line(M, y, R, y); y += 7;
   // cliente
@@ -269,7 +272,7 @@ function invItem(f) {
   const [lab, col] = INV_STATI[f.status] || INV_STATI.bozza, T = invTotals(f);
   return `<button class="item" data-a="openInv" data-id="${f.id}">
     <div class="time qnum">${f.num ? esc(invLabel(f)) : '—'}</div>
-    <div class="main"><div class="t">${f.tipoDoc === 'TD04' ? 'Nota di credito · ' : ''}${esc(invClientName(f) || 'Cliente')}</div>
+    <div class="main"><div class="t">${f.tipoDoc === 'TD04' ? 'Nota di credito · ' : f.tipoDoc === 'TD02' ? 'Acconto · ' : ''}${esc(invClientName(f) || 'Cliente')}</div>
       <div class="s">${esc(fmtDate(f.date, { day: 'numeric', month: 'short', year: 'numeric' }))} · <span class="chip ${col}">${lab}</span></div></div>
     <div class="r num">${f.tipoDoc === 'TD04' ? '−' : ''}${eur(T.tot)}</div></button>`;
 }
@@ -300,9 +303,9 @@ function viewInv(f) {
   const lines = (f.lines || []).filter(l => (l.desc || '').trim());
   const gen = f.status !== 'bozza';
   return {
-    title: f.tipoDoc === 'TD04' ? 'Nota di credito' : 'Fattura',
+    title: invKind(f),
     html: `<div class="card jh">
-      <div class="muted small">${f.tipoDoc === 'TD04' ? 'Nota di credito' : 'Fattura'} ${f.num ? 'n. ' + esc(invLabel(f)) : '(il numero si assegna alla generazione)'} · ${esc(fmtDateLong(f.date))}</div>
+      <div class="muted small">${invKind(f)} ${f.num ? 'n. ' + esc(invLabel(f)) : '(il numero si assegna alla generazione)'} · ${esc(fmtDateLong(f.date))}</div>
       <h2 style="margin-top:4px">${esc(invClientName(f) || 'Cliente da completare')}</h2>
       <div style="margin-top:6px"><span class="chip ${col}">${lab}</span>${f.conservata ? ' <span class="chip green">Conservazione verificata</span>' : ''}</div>
       <div class="steps">${steps.map((s, i) => `<span class="${i <= cur ? 'on' : ''}">${INV_STATI[s][0]}</span>`).join('')}</div>
@@ -513,6 +516,8 @@ Object.assign(A, {
   invFromBolla: id => {
     const b = getBolla(id); if (!b) return;
     const ex = bollaInv(b); if (ex) { A.openInv(ex.id); return; }
+    const j = b.jobId && getJob(b.jobId);
+    if (j && hasRate(j)) { A.openJob(j.id); toast('Questo lavoro è a rate: la fattura si fa da "Pagamenti", sulla rata'); return; }
     const f = invFromBolla(b); db.fatture.push(f); save();
     go({ invId: f.id }); invForm(f);
   },
@@ -549,7 +554,7 @@ Object.assign(A, {
     const f = getInv(id); if (!f) return;
     if (!(await askConfirm('Creare una nota di credito?', `Storna la fattura n. ${invLabel(f)}: poi potrai emettere una nuova fattura corretta.`, 'Crea nota di credito', 'Annulla'))) return;
     const nc = newInvoice(JSON.parse(JSON.stringify({ ...f, id: uid(), created: Date.now(), tipoDoc: 'TD04', num: '', date: today(), status: 'bozza', prog: '', att: [], conservata: false,
-      ref: { num: invLabel(f), date: f.date }, causale: `Storno fattura n. ${invLabel(f)} del ${fmtD(f.date)}`, log: [{ t: `Nota di credito della fattura n. ${invLabel(f)}`, at: Date.now() }] })));
+      ref: { num: invLabel(f), date: f.date }, refs: [], rateId: '', causale: `Storno fattura n. ${invLabel(f)} del ${fmtD(f.date)}`, log: [{ t: `Nota di credito della fattura n. ${invLabel(f)}`, at: Date.now() }] })));
     db.fatture.push(nc); save(); A.openInv(nc.id);
   },
   invCons: id => { const f = getInv(id); if (!f) return; f.conservata = !f.conservata; logInv(f, f.conservata ? 'Conservazione a norma verificata' : 'Conservazione: verifica tolta'); save(); render(); },

@@ -96,7 +96,8 @@ function jobVevent(j) {
     L.push('DTSTART:' + icsDT(s), 'DTEND:' + icsDT(e));
     jobRems(j).forEach(m => L.push(...icsAlarm(m ? `-PT${m}M` : 'PT0M', summary)));
   } else { // giornata intera: gli avvisi partono dalle 8:00 del giorno indicato
-    const [y, m, d] = j.date.split('-').map(Number), nx = new Date(y, m - 1, d + 1);
+    const last = isMulti(j) ? j.end : j.date; // cantiere: un evento da inizio a fine prevista
+    const [y, m, d] = last.split('-').map(Number), nx = new Date(y, m - 1, d + 1);
     L.push(`DTSTART;VALUE=DATE:${j.date.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${nx.getFullYear()}${pad(nx.getMonth() + 1)}${pad(nx.getDate())}`);
     jobRems(j).forEach(mm => { const t = 480 - mm; L.push(...icsAlarm(t >= 0 ? `PT${t}M` : `-PT${-t}M`, summary)); });
   }
@@ -129,7 +130,7 @@ const icsWrap = events => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Cantiere
 /** Apre il file nel Calendario dell'iPhone ("Aggiungi"). Il file viene servito dall'app stessa,
     così Safari lo riconosce come calendario. Se non si apre, c'è la condivisione come riserva. */
 /* Stato "nel Calendario" di ogni lavoro: se cambiano data, ora, titolo o promemoria va aggiunto di nuovo */
-const calSig = j => [j.date, j.time, j.title, j.client, j.address, jobRems(j).join(',')].join('|');
+const calSig = j => [j.date, j.end || '', j.time, j.title, j.client, j.address, jobRems(j).join(',')].join('|');
 const calState = j => !j.calSig ? 'none' : j.calSig === calSig(j) ? 'ok' : 'changed';
 /** Impegni futuri che hanno promemoria ma non sono (aggiornati) nel Calendario */
 const in14 = () => { const d = new Date(); d.setDate(d.getDate() + 14); return iso(d); };

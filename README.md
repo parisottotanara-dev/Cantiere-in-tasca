@@ -10,10 +10,17 @@ Web app (PWA): si apre dal link e si aggiunge alla schermata Home (Safari → Co
 ## Foto dei lavori
 Nella pagina del lavoro e della bolla: **+ Prima**, **+ Durante**, **+ Dopo** (fotocamera o galleria, anche più foto insieme). Ogni foto ha una nota facoltativa e l'opzione "Nel PDF" (di base sì per Prima e Dopo). Le foto con "Nel PDF" finiscono in fondo al PDF della bolla ("Documentazione fotografica") e quindi anche nel pacchetto ZIP della fattura. Lavoro e bolla collegati condividono le stesse foto. Le foto sono comprese nel backup e nella sincronizzazione (per ora nello spazio gratuito di Firestore, a pezzi come gli allegati delle fatture).
 
+## Cantieri di più giorni e pagamenti a rate
+- Nel lavoro: **"Lavoro di più giorni (cantiere)"** con inizio e fine prevista. In agenda compare da lunedì a venerdì; nella pagina del lavoro ogni giornata ha ore e nota, si possono togliere giorni (pioggia, fermo) o aggiungerne (un sabato). Il cronometro segna le ore sulla giornata di oggi.
+- Più bolle sullo stesso cantiere (una per SAL o per la fine): ogni bolla riassume le giornate del suo periodo, con le ore.
+- **Pagamenti a rate**: acconto e saldo (più eventuali SAL), in % dell'importo o in euro, con data prevista. Il saldo è quello che resta. Le rate da incassare compaiono in Agenda il giorno previsto e in Contabilità.
+- Quando una rata è incassata l'app propone la fattura: **fattura d'acconto (TD02)** per acconto e SAL, **fattura di saldo (TD01)** per la parte che resta, con il riferimento alle fatture d'acconto (DatiFattureCollegate).
+
 ## File principali
 - `trades.js` — i 16 mestieri (colori, esempi, tipi di intervento, unità, articoli).
 - `welcome.js` — benvenuto, prova gratuita, blocco a prova finita.
 - `photos.js` — foto prima/durante/dopo di lavori e bolle.
+- `cantieri.js` — giornate dei cantieri, pagamenti a rate, fatture d'acconto e di saldo.
 - `sync.js` + `firebase-config.js` — account e sincronizzazione (vedi GUIDA-ACCOUNT.md).
 - `app.js`, `preventivi.js`, `bolle.js`, `fatture.js`, `promemoria.js`, `dacomprare.js` — le funzioni dell'app.
 

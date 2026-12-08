@@ -1,7 +1,7 @@
 'use strict';
 /* ================= Utility ================= */
 // Versione dell'app: deve essere uguale al contenuto di version.txt (va aumentata a ogni aggiornamento)
-const APP_VERSION = '4';
+const APP_VERSION = '5';
 const KEY = 'cit.data.v1';
 const $ = (s, r = document) => r.querySelector(s);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -147,18 +147,62 @@ const getMove = id => db.moves.find(m => m.id === id);
 const matTotal = m => num(m.qty) * num(m.unitCost);
 const jobMaterials = id => db.materials.filter(m => m.jobId === id);
 const jobMatCost = id => sum(jobMaterials(id).map(matTotal));
-const jobMinutes = j => (j.minutes || 0) + (j.timerStart ? (Date.now() - j.timerStart) / 60000 : 0);
-const isUnpaid = j => j.status !== 'annullato' && !j.paid && num(j.amount) > 0;
+/* ---------- Cantieri di più giorni ----------
+   j.multi + j.end (fine prevista): il lavoro compare in agenda da lunedì a venerdì tra j.date e j.end,
+   tolti i giorni in j.skip e aggiunti quelli in j.extra. Ore e note di ogni giornata in j.days[data] = { min, note }. */
+const isMulti = j => !!(j && j.multi && j.end);
+function jobDays(j) {
+  if (!isMulti(j)) return [j.date];
+  const out = new Set(), skip = new Set(j.skip || []), end = parseISO(j.end > j.date ? j.end : j.date);
+  for (let d = parseISO(j.date), k = 0; d <= end && k < 800; d.setDate(d.getDate() + 1), k++) {
+    const s = iso(d), wd = d.getDay(); if (wd >= 1 && wd <= 5 && !skip.has(s)) out.add(s);
+  }
+  (j.extra || []).forEach(s => { if (!skip.has(s)) out.add(s); });
+  Object.entries(j.days || {}).forEach(([s, x]) => { if (!skip.has(s) && (x.min > 0 || x.note)) out.add(s); });
+  return [...out].sort();
+}
+const jobOnDay = (j, s) => isMulti(j) ? jobDays(j).includes(s) : j.date === s;
+const dayMin = (j, s) => ((j.days || {})[s] || {}).min || 0;
+const jobMinutes = j => (isMulti(j) ? sum(Object.values(j.days || {}).map(x => x.min || 0)) : (j.minutes || 0)) + (j.timerStart ? (Date.now() - j.timerStart) / 60000 : 0);
+/** Aggiunge minuti a una giornata del cantiere */
+function addDayMin(j, s, m) { const d = (j.days = j.days || {}); d[s] = d[s] || { min: 0, note: '' }; d[s].min = Math.max(0, (d[s].min || 0) + m); }
+
+/* ---------- Pagamenti a rate (acconto, SAL, saldo) ----------
+   j.rate = [{ id, kind: 'acconto'|'sal'|'saldo', pct, eur, due, paid, paidDate, payMethod, invId }]
+   Il saldo è sempre l'ultima rata e vale quello che manca. */
+const m2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+const hasRate = j => !!(j && j.rate && j.rate.length);
+function rateAmt(j, r) {
+  if (r.kind === 'saldo') return Math.max(0, m2(num(j.amount) - sum(j.rate.filter(x => x !== r).map(x => rateAmt(j, x)))));
+  return m2(r.pct != null && r.pct !== '' ? num(j.amount) * num(r.pct) / 100 : num(r.eur));
+}
+function rateName(j, r) {
+  if (r.kind === 'acconto') return 'Acconto';
+  if (r.kind === 'saldo') return 'Saldo';
+  const sals = j.rate.filter(x => x.kind === 'sal'); return sals.length > 1 ? `SAL ${sals.indexOf(r) + 1}` : 'SAL';
+}
+/** Incassi del lavoro: uno solo, oppure uno per ogni rata incassata */
+function jobIncomes(j) {
+  if (j.status === 'annullato' || !(num(j.amount) > 0)) return [];
+  if (hasRate(j)) return j.rate.filter(r => r.paid).map(r => ({ date: r.paidDate || j.date, amount: rateAmt(j, r), label: rateName(j, r), method: r.payMethod || '' }));
+  return j.paid ? [{ date: j.paidDate || j.date, amount: num(j.amount), label: '', method: j.payMethod || '' }] : [];
+}
+const jobDue = j => j.status === 'annullato' ? 0 : Math.max(0, m2(num(j.amount) - sum(jobIncomes(j).map(x => x.amount))));
+/** Con le rate, il lavoro è "pagato" quando sono incassate tutte */
+function rateSyncPaid(j) {
+  if (!hasRate(j)) return;
+  j.paid = j.rate.every(r => r.paid);
+  j.paidDate = j.paid ? j.rate.map(r => r.paidDate || '').sort().pop() : '';
+}
+const isUnpaid = j => jobDue(j) > 0.005;
 const byDateTime = (a, b) => (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99'));
 const STATUS = { programmato: ['Programmato', 'blue'], completato: ['Completato', 'green'], annullato: ['Annullato', ''] };
 
 /** Tutti i movimenti di denaro: incassi dei lavori, acquisti materiali, entrate/uscite manuali */
 function flows() {
   const out = [];
-  db.jobs.forEach(j => {
-    if (j.status !== 'annullato' && j.paid && num(j.amount) > 0)
-      out.push({ kind: 'job', type: 'in', date: j.paidDate || j.date, amount: num(j.amount), label: j.title || 'Lavoro', sub: (j.client ? j.client + ' · ' : '') + (j.payMethod || 'Incasso lavoro'), ref: j.id });
-  });
+  db.jobs.forEach(j => jobIncomes(j).forEach(x =>
+    out.push({ kind: 'job', type: 'in', date: x.date, amount: x.amount, label: (j.title || 'Lavoro') + (x.label ? ' · ' + x.label : ''), sub: (j.client ? j.client + ' · ' : '') + (x.method || 'Incasso lavoro'), ref: j.id })));
   db.materials.forEach(m => out.push({ kind: 'mat', type: 'out', date: m.date, amount: matTotal(m), label: m.name + (m.brand ? ' · ' + m.brand : ''), sub: 'Materiale' + (m.supplier ? ' · ' + m.supplier : ''), ref: m.id }));
   db.moves.forEach(v => out.push({ kind: 'move', type: v.type, date: v.date, amount: num(v.amount), label: v.desc || v.category || (v.type === 'in' ? 'Entrata' : 'Uscita'), sub: v.category || '', ref: v.id }));
   return out;
@@ -167,7 +211,7 @@ function flows() {
 function stats(from, to) {
   const inR = d => d && d >= from && d <= to;
   const jobsR = db.jobs.filter(j => j.status !== 'annullato' && inR(j.date));
-  const paidIn = sum(db.jobs.filter(j => j.status !== 'annullato' && j.paid && inR(j.paidDate || j.date)).map(j => num(j.amount)));
+  const paidIn = sum(db.jobs.flatMap(jobIncomes).filter(x => inR(x.date)).map(x => x.amount));
   const otherIn = sum(db.moves.filter(v => v.type === 'in' && inR(v.date)).map(v => num(v.amount)));
   const matOut = sum(db.materials.filter(m => inR(m.date)).map(matTotal));
   const otherOut = sum(db.moves.filter(v => v.type === 'out' && inR(v.date)).map(v => num(v.amount)));
@@ -176,7 +220,7 @@ function stats(from, to) {
   return {
     paidIn, otherIn, inTot: paidIn + otherIn, matOut, otherOut, outTot: matOut + otherOut,
     net: paidIn + otherIn - matOut - otherOut,
-    unpaid: sum(jobsR.filter(j => !j.paid).map(j => num(j.amount))),
+    unpaid: sum(jobsR.map(jobDue)),
     minutes, billed, count: jobsR.length,
     done: jobsR.filter(j => j.status === 'completato').length,
     perHour: minutes > 0 ? billed / (minutes / 60) : 0, jobsR
@@ -197,15 +241,19 @@ const S = {
 /* ================= Componenti ================= */
 function jobItem(j, showDate = true) {
   const [lab, col] = STATUS[j.status] || STATUS.programmato;
+  const part = !j.paid && hasRate(j) && j.rate.some(r => r.paid);
   const money = num(j.amount) > 0
-    ? `<div class="r num ${j.paid ? 'in' : ''}">${eur(j.amount)}<small${!j.paid && j.status !== 'annullato' ? ' class="out"' : ''}>${j.paid ? 'Pagato' : (j.status === 'annullato' ? '' : 'Non pagato')}</small></div>` : '';
+    ? `<div class="r num ${j.paid ? 'in' : ''}">${eur(j.amount)}<small${!j.paid && j.status !== 'annullato' ? ' class="out"' : ''}>${j.paid ? 'Pagato' : (j.status === 'annullato' ? '' : part ? 'Resta ' + eur(jobDue(j)) : 'Non pagato')}</small></div>` : '';
+  const multi = isMulti(j), dd = multi ? jobDays(j) : null, dn = multi && !showDate ? dd.indexOf(S.day) + 1 : 0;
+  const when = multi ? (showDate ? `<div class="small">${esc(fmtDate(j.date, { day: 'numeric', month: 'short' }))}</div><div class="small">→ ${esc(fmtDate(j.end, { day: 'numeric', month: 'short' }))}</div>`
+    : `<div class="small">Giorno</div>${dn ? dn + '/' + dd.length : '—'}`) : null;
   return `<div class="swipe${j.important ? ' imp' : ''}">
     <button class="sw-act sw-left" data-a="toggleImp" data-id="${j.id}" tabindex="-1">${ICON.star}<span>${j.important ? 'Non importante' : 'Importante'}</span></button>
     <button class="sw-act sw-right" data-a="delJob" data-id="${j.id}" tabindex="-1">${ICON.trash}<span>Elimina</span></button>
     <button class="item sw-front" data-a="openJob" data-id="${j.id}">
-    <div class="time">${showDate ? `<div class="small">${esc(fmtDate(j.date, { day: 'numeric', month: 'short' }))}</div>` : ''}${esc(j.time || (showDate ? '' : '—'))}</div>
+    <div class="time">${when !== null ? when : `${showDate ? `<div class="small">${esc(fmtDate(j.date, { day: 'numeric', month: 'short' }))}</div>` : ''}${esc(j.time || (showDate ? '' : '—'))}`}</div>
     <div class="main"><div class="t">${j.important ? '<span class="star">★</span> ' : ''}${esc(j.title || 'Lavoro')}</div>
-      <div class="s">${j.client ? esc(j.client) + ' · ' : ''}${j.bolla ? 'Bolla ' + esc(j.bolla) + ' · ' : ''}<span class="chip ${col}">${lab}</span>${j.timerStart ? ' <span class="chip amber">⏱ In corso</span>' : ''}</div></div>
+      <div class="s">${multi ? '<span class="chip">🏗️ Cantiere</span> ' : ''}${j.client ? esc(j.client) + ' · ' : ''}${j.bolla ? 'Bolla ' + esc(j.bolla) + ' · ' : ''}<span class="chip ${col}">${lab}</span>${j.timerStart ? ' <span class="chip amber">⏱ In corso</span>' : ''}</div></div>
     ${money}</button></div>`;
 }
 function flowItem(f) {
@@ -254,7 +302,9 @@ function viewAgenda() {
   const off = (new Date(y, m, 1).getDay() + 6) % 7;
   const days = new Date(y, m + 1, 0).getDate();
   const byDay = {};
-  db.jobs.forEach(j => { if (j.status !== 'annullato') (byDay[j.date] = byDay[j.date] || []).push(j); });
+  db.jobs.forEach(j => { if (j.status !== 'annullato') jobDays(j).forEach(s => (byDay[s] = byDay[s] || []).push(j)); });
+  const rd = typeof ratesDue === 'function' ? ratesDue() : [];
+  rd.forEach(x => (byDay[x.r.due] = byDay[x.r.due] || []).push(x));
   let cells = ['Lu', 'Ma', 'Me', 'Gi', 'Ve', 'Sa', 'Do'].map(d => `<div class="wd">${d}</div>`).join('');
   for (let i = 0; i < off; i++) cells += '<div></div>';
   for (let d = 1; d <= days; d++) {
@@ -262,8 +312,9 @@ function viewAgenda() {
     cells += `<button class="day ${k === S.day ? 'sel' : ''} ${k === t ? 'today' : ''}" data-a="pickDay" data-id="${k}">
       <span>${d}</span><i class="dots">${n ? '•'.repeat(Math.min(n, 3)) : ''}</i></button>`;
   }
-  const dayJobs = db.jobs.filter(j => j.date === S.day).sort(byDateTime);
-  const upcoming = db.jobs.filter(j => j.status === 'programmato' && j.date >= t && j.date !== S.day).sort(byDateTime).slice(0, 6);
+  const dayJobs = db.jobs.filter(j => jobOnDay(j, S.day)).sort(byDateTime);
+  const dayRates = rd.filter(x => x.r.due === S.day);
+  const upcoming = db.jobs.filter(j => j.status === 'programmato' && j.date >= t && !jobOnDay(j, S.day)).sort(byDateTime).slice(0, 6);
   const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent);
   const installHint = isIOS && !navigator.standalone && !db.settings.hideInstall
     ? `<div class="hint"><b>Installa l'app:</b> in Safari tocca <b>Condividi</b> (il quadrato con la freccia) e poi <b>"Aggiungi alla schermata Home"</b>. <button class="link small" data-a="hideInstall" style="font-size:14px">Ok, nascondi</button></div>` : '';
@@ -281,7 +332,7 @@ function viewAgenda() {
     html: `${typeof remindersBanner === 'function' ? remindersBanner() : ''}${installHint}
     <div class="card">${monthNav(`${MONTHS[m]} ${y}`, 'calPrev', 'calNext', 'calToday')}<div class="cal">${cells}</div></div>
     <div class="sec">${esc(fmtDateLong(S.day))}</div>
-    <div class="list">${dayJobs.map(j => jobItem(j, false)).join('') || `<div class="empty">Nessun impegno.<br><button class="btn full" data-a="newJob">+ Aggiungi impegno</button></div>`}</div>
+    <div class="list">${dayJobs.map(j => jobItem(j, false)).join('')}${dayRates.map(x => rateDueItem(x)).join('')}${dayJobs.length || dayRates.length ? '' : `<div class="empty">Nessun impegno.<br><button class="btn full" data-a="newJob">+ Aggiungi impegno</button></div>`}</div>
     ${upcoming.length ? `<div class="sec">Prossimi impegni</div><div class="list">${upcoming.map(j => jobItem(j)).join('')}</div>` : ''}`
   };
 }
@@ -337,7 +388,7 @@ function viewJob(j) {
     title: 'Lavoro',
     html: `<div class="card jh">
       <h2>${esc(j.title || 'Lavoro')}</h2>
-      <div class="muted">${esc(fmtDateLong(j.date))}${j.time ? ' · ore ' + esc(j.time) : ''}</div>
+      <div class="muted">${isMulti(j) ? `Dal ${esc(fmtDate(j.date, { day: 'numeric', month: 'long' }))} al ${esc(fmtDate(j.end, { day: 'numeric', month: 'long', year: 'numeric' }))} · ${jobDays(j).length} giornate` : esc(fmtDateLong(j.date)) + (j.time ? ' · ore ' + esc(j.time) : '')}</div>
       ${j.bolla ? `<div style="margin-top:4px"><span class="chip">📄 Bolla n. ${esc(j.bolla)}</span></div>` : ''}
       <div style="margin-top:6px">${j.important ? '<span class="chip amber">★ Importante</span> ' : ''}<span class="chip ${col}">${lab}</span> ${j.paid ? '<span class="chip green">Pagato</span>' : j.status !== 'annullato' && (j.status === 'completato' || amount > 0) ? '<span class="chip red">Non pagato</span>' : ''}</div>
       ${j.client ? `<div style="margin-top:10px;font-weight:600">${esc(j.client)}</div>` : ''}
@@ -347,14 +398,15 @@ function viewJob(j) {
         ${j.address ? `<button class="btn" data-a="mapChoice" data-id="${j.id}">${ICON.map} Mappa</button>` : ''}
         <button class="btn" data-a="editJob" data-id="${j.id}">${ICON.edit} Modifica</button>
         ${j.status === 'programmato' && j.date >= today() && calState(j) !== 'ok' ? `<button class="btn" data-a="addToCal" data-id="${j.id}">${ICON.calendar} ${calState(j) === 'changed' ? 'Aggiorna nel Calendario' : 'Aggiungi al Calendario'}</button>` : ''}
-        ${typeof jobBolla === 'function' ? `<button class="btn" data-a="newBollaForJob" data-id="${j.id}">📄 ${jobBolla(j) ? 'Bolla n. ' + esc(jobBolla(j).number) : 'Crea bolla di lavoro'}</button>` : ''}
+        ${typeof jobBolla === 'function' ? (isMulti(j) ? jobBolle(j).map(b => `<button class="btn" data-a="openBolla" data-id="${b.id}">📄 Bolla n. ${esc(b.number)}</button>`).join('') + `<button class="btn" data-a="newBollaForJob" data-id="${j.id}">📄 ${jobBolle(j).length ? 'Nuova bolla (SAL / fine)' : 'Crea bolla di lavoro'}</button>`
+          : `<button class="btn" data-a="newBollaForJob" data-id="${j.id}">📄 ${jobBolla(j) ? 'Bolla n. ' + esc(jobBolla(j).number) : 'Crea bolla di lavoro'}</button>`) : ''}
         ${j.quoteId && getQuote(j.quoteId) ? `<button class="btn" data-a="openQuote" data-id="${j.quoteId}">${ICON.doc} Preventivo ${esc(getQuote(j.quoteId).number)}</button>` : ''}
         ${j.status === 'programmato' ? `<button class="btn green" data-a="completeJob" data-id="${j.id}">${ICON.check} Completato</button>` : ''}
       </div>
       ${j.status === 'programmato' ? `<div class="muted small" style="margin-top:10px">🔔 ${jobRems(j).length ? jobRems(j).map(remLc).join(', ') : 'Nessun promemoria'}</div>
         ${jobRems(j).length && j.date >= today() ? `<div class="small" style="margin-top:4px;font-weight:600">${calLabel(j)}</div>` : ''}` : ''}</div>
 
-    <div class="card"><h3>Tempo impiegato</h3>
+    ${isMulti(j) && typeof daysCard === 'function' ? daysCard(j) : `<div class="card"><h3>Tempo impiegato</h3>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
         <div class="big" data-timer="${j.id}">${fmtMin(mins)}</div>
         <button class="btn ${j.timerStart ? 'danger' : 'solid'}" data-a="timer" data-id="${j.id}">${j.timerStart ? ICON.stop + ' Ferma' : ICON.play + ' Avvia'}</button>
@@ -367,7 +419,7 @@ function viewJob(j) {
         <button class="btn" data-a="addTime" data-id="15">+15 min</button>
         <button class="btn" data-a="addTime" data-id="30">+30 min</button>
         <button class="btn" data-a="addTime" data-id="60">+1 h</button>
-        <button class="btn danger" data-a="resetTime">Azzera</button></div></div>
+        <button class="btn danger" data-a="resetTime">Azzera</button></div></div>`}
 
     ${typeof photoSection === 'function' ? photoSection('job', j.id) : ''}
     ${typeof jobTodoSection === 'function' && j.status !== 'annullato' ? jobTodoSection(j) : ''}
@@ -380,9 +432,11 @@ function viewJob(j) {
       <div class="kv"><span>Costo materiali</span><span class="out">−${eur(mc)}</span></div>
       <div class="kv"><span>Guadagno</span><span class="${margin >= 0 ? 'in' : 'out'}">${eur(margin)}</span></div>
       <div class="kv"><span>Guadagno all'ora</span><span>${mins > 0 ? eur(perH) + '/h' : '—'}</span></div>
-      ${j.paid ? `<div class="kv"><span>Pagato il</span><span>${esc(fmtDate(j.paidDate || j.date, { day: 'numeric', month: 'short', year: 'numeric' }))}${j.payMethod ? ' · ' + esc(j.payMethod) : ''}</span></div>` : ''}
-      ${amount > 0 ? `<button class="btn full ${j.paid ? '' : 'green'}" data-a="togglePaid" data-id="${j.id}">${j.paid ? 'Segna come NON pagato' : ICON.check + ' Segna come pagato oggi'}</button>` : '<div class="muted small" style="margin-top:8px">Inserisci l\'importo in "Modifica".</div>'}
+      ${hasRate(j) ? '' : `${j.paid ? `<div class="kv"><span>Pagato il</span><span>${esc(fmtDate(j.paidDate || j.date, { day: 'numeric', month: 'short', year: 'numeric' }))}${j.payMethod ? ' · ' + esc(j.payMethod) : ''}</span></div>` : ''}
+      ${amount > 0 ? `<button class="btn full ${j.paid ? '' : 'green'}" data-a="togglePaid" data-id="${j.id}">${j.paid ? 'Segna come NON pagato' : ICON.check + ' Segna come pagato oggi'}</button>
+        ${!j.paid && typeof ratesCard === 'function' ? `<button class="btn full" data-a="rateStart" data-id="${j.id}">Pagamento a rate (acconto e saldo)</button>` : ''}` : '<div class="muted small" style="margin-top:8px">Inserisci l\'importo in "Modifica".</div>'}`}
     </div>
+    ${hasRate(j) && typeof ratesCard === 'function' ? ratesCard(j) : ''}
     ${j.notes ? `<div class="card"><h3>Note</h3><div style="white-space:pre-wrap">${esc(j.notes)}</div></div>` : ''}`
   };
 }
@@ -406,7 +460,8 @@ function viewSoldiMov() {
       <div class="stat"><div class="l">Uscite</div><div class="v out">${eur(out)}</div></div>
       <div class="stat"><div class="l">Saldo</div><div class="v ${inn - out >= 0 ? '' : 'out'}">${eur(inn - out)}</div></div>
     </div>
-    ${unpaid.length ? `<div class="sec">Da incassare · ${eur(sum(unpaid.map(j => num(j.amount))))}</div><div class="list">${unpaid.slice(0, 10).map(j => jobItem(j)).join('')}</div>
+    ${typeof ratesLate === 'function' && ratesLate().length ? `<div class="sec">Rate da incassare ad oggi · ${eur(sum(ratesLate().map(x => x.amt)))}</div><div class="list">${ratesLate().map(x => rateDueItem(x, true)).join('')}</div>` : ''}
+    ${unpaid.length ? `<div class="sec">Da incassare · ${eur(sum(unpaid.map(jobDue)))}</div><div class="list">${unpaid.slice(0, 10).map(j => jobItem(j)).join('')}</div>
       ${unpaid.length > 10 ? `<button class="btn full" data-a="allUnpaid" style="margin-bottom:14px">Vedi tutti i ${unpaid.length} da incassare</button>` : ''}` : ''}
     <div class="sec">Movimenti del mese</div>
     <div class="list">${f.map(flowItem).join('') || '<div class="empty">Nessun movimento in questo mese.<br>Tocca + per aggiungere un\'entrata o una spesa.</div>'}</div>
@@ -630,13 +685,13 @@ function clientPicker(f, self) {
 
 /* ================= Moduli (fogli) ================= */
 /* Richiesta di conferma ben visibile (al posto della finestrella di sistema) */
-function askConfirm(title, text, okLabel = 'Elimina', noLabel = 'Annulla, non eliminare') {
+function askConfirm(title, text, okLabel = 'Elimina', noLabel = 'Annulla, non eliminare', soft) {
   return new Promise(resolve => {
     const el = document.createElement('div');
     el.className = 'ask-wrap';
     el.innerHTML = `<div class="ask" role="alertdialog" aria-label="${esc(title)}">
-      <div class="ask-icon">!</div><h2>${esc(title)}</h2><p>${esc(text)}</p>
-      <button type="button" class="btn danger full" data-ok>${esc(okLabel)}</button>
+      <div class="ask-icon${soft ? ' q' : ''}">${soft ? '?' : '!'}</div><h2>${esc(title)}</h2><p>${esc(text)}</p>
+      <button type="button" class="btn ${soft ? 'solid' : 'danger'} full" data-ok>${esc(okLabel)}</button>
       <button type="button" class="btn full" data-no>${esc(noLabel)}</button></div>`;
     document.body.appendChild(el);
     const done = v => { el.remove(); resolve(v); };
@@ -716,10 +771,13 @@ function jobForm(j, presetDate, fromQuote) {
     <label class="ac-wrap">Cliente<input name="client" placeholder="Nome e cognome" value="${esc(j.client)}"></label>
     <div class="row"><label>Telefono<input name="phone" type="tel" value="${esc(j.phone)}"></label></div>
     <label>Indirizzo<input name="address" placeholder="Via, numero, città" value="${esc(j.address)}"></label>
-    <div class="row"><label>Data<input type="date" name="date" value="${esc(j.date)}"></label>
-      <label>Ora<input type="time" name="time" value="${esc(j.time)}"></label></div>
+    <label class="check"><input type="checkbox" name="multi" ${j.multi ? 'checked' : ''}> Lavoro di più giorni (cantiere)</label><div style="height:12px"></div>
+    <div class="row"><label><span class="j-d1">${j.multi ? 'Inizio' : 'Data'}</span><input type="date" name="date" value="${esc(j.date)}"></label>
+      <label class="j-one">Ora<input type="time" name="time" value="${esc(j.time)}"></label>
+      <label class="j-multi">Fine prevista<input type="date" name="end" value="${esc(j.end || '')}"></label></div>
+    <p class="muted small j-multi" style="margin:-6px 0 12px">In agenda compare da lunedì a venerdì. Nel lavoro puoi togliere giorni (pioggia, fermo) o aggiungerne (un sabato) e segnare le ore di ogni giornata.</p>
     <label>Stato<select name="status">${opt('programmato', j.status, 'Programmato')}${opt('completato', j.status, 'Completato')}${opt('annullato', j.status, 'Annullato')}</select></label>
-    <div class="row"><label>Ore impiegate<input name="h" inputmode="numeric" placeholder="0" value="${Math.floor(mins / 60) || ''}"></label>
+    <div class="row j-one"><label>Ore impiegate<input name="h" inputmode="numeric" placeholder="0" value="${Math.floor(mins / 60) || ''}"></label>
       <label>Minuti<input name="mi" inputmode="numeric" placeholder="0" value="${mins % 60 || ''}"></label></div>
     <label>Importo al cliente (€)<input name="amount" inputmode="decimal" placeholder="0,00" value="${numIn(j.amount)}"></label>
     <label class="check"><input type="checkbox" name="paid" ${j.paid ? 'checked' : ''}> Già pagato</label><div style="height:12px"></div>
@@ -729,14 +787,19 @@ function jobForm(j, presetDate, fromQuote) {
     ${remField(j)}`;
   return openSheet(isNew ? 'Nuovo lavoro' : 'Modifica lavoro', body, {
     isNew,
-    apply: d => Object.assign(j, {
+    apply: d => { const wasMulti = isMulti(j), date = d.date || j.date || today(); Object.assign(j, {
       title: d.title.trim(), bolla: (d.bolla || '').trim(), client: d.client.trim(), phone: d.phone.trim(), address: d.address.trim(),
-      date: d.date || j.date || today(), time: d.time, status: d.status,
-      minutes: Math.max(0, num(d.h) * 60 + num(d.mi)),
+      date, time: d.multi ? '' : d.time, status: d.status,
+      multi: !!d.multi, end: d.multi ? (d.end && d.end > date ? d.end : date) : '',
+      minutes: d.multi ? (j.minutes || 0) : Math.max(0, num(d.h) * 60 + num(d.mi)),
       amount: Math.abs(num(d.amount)), paid: !!d.paid, paidDate: d.paid ? (d.paidDate || today()) : '', payMethod: d.payMethod, notes: d.notes.trim(),
       quoteId: d.quoteId !== undefined ? d.quoteId : (j.quoteId || ''),
       reminders: readRems(d)
-    }),
+    });
+      if (j.multi && !wasMulti) { // il tempo già segnato (oltre a quello delle giornate) va nel primo giorno
+        const more = (j.minutes || 0) - sum(Object.values(j.days || {}).map(x => x.min || 0)); if (more > 0) addDayMin(j, j.date, more); j.minutes = 0; }
+      if (!j.multi && wasMulti) { j.minutes = sum(Object.values(j.days || {}).map(x => x.min || 0)); }
+    },
     empty: () => !(j.title || j.client || j.phone || j.address || j.notes || j.amount || j.minutes),
     add: () => db.jobs.push(j),
     after: () => {
@@ -768,6 +831,12 @@ function jobForm(j, presetDate, fromQuote) {
         if (prev) { if (!f.phone.value) f.phone.value = prev.phone || ''; if (!f.address.value) f.address.value = prev.address || ''; }
       });
       f.paid.addEventListener('change', () => { if (f.paid.checked && !f.paidDate.value) f.paidDate.value = today(); });
+      // più giorni: inizio + fine prevista, niente ora e niente ore totali (si segnano giornata per giornata)
+      const ms = () => { const m = f.multi.checked; f.querySelectorAll('.j-one').forEach(x => x.hidden = m); f.querySelectorAll('.j-multi').forEach(x => x.hidden = !m); f.querySelector('.j-d1').textContent = m ? 'Inizio' : 'Data';
+        if (m && !f.end.value) { const e = parseISO(f.date.value || today()); e.setDate(e.getDate() + 4); f.end.value = iso(e); } };
+      f.multi.addEventListener('change', () => { if (!f.multi.checked) { const t = Math.round(jobMinutes(j)); f.h.value = Math.floor(t / 60) || ''; f.mi.value = t % 60 || ''; } ms(); }); ms();
+      // con le rate il "già pagato" si segna rata per rata
+      if (hasRate(j)) { f.paid.closest('label').hidden = true; f.paidDate.closest('.row').hidden = true; }
     }
   });
 }
@@ -887,12 +956,17 @@ const A = {
   completeJob: id => { const j = getJob(id); j.status = 'completato'; if (j.timerStart) A.timer(id, true); save(); render(); toast('Lavoro completato'); },
   timer: (id, silent) => {
     const j = getJob(id);
-    if (j.timerStart) { j.minutes = (j.minutes || 0) + (Date.now() - j.timerStart) / 60000; j.timerStart = null; if (silent !== true) toast('Tempo salvato: ' + fmtMin(j.minutes)); }
+    if (j.timerStart) {
+      const m = (Date.now() - j.timerStart) / 60000;
+      if (isMulti(j)) addDayMin(j, iso(new Date(j.timerStart)), m); else j.minutes = (j.minutes || 0) + m;
+      j.timerStart = null; if (silent !== true) toast('Tempo salvato: ' + fmtMin(isMulti(j) ? dayMin(j, today()) || m : j.minutes));
+    }
     else j.timerStart = Date.now();
     save(); render();
   },
   togglePaid: id => {
-    const j = getJob(id); j.paid = !j.paid;
+    const j = getJob(id); if (hasRate(j)) return;
+    j.paid = !j.paid;
     j.paidDate = j.paid ? today() : '';
     save(); render(); if (j.paid) toast('Segnato come pagato');
   },
@@ -936,12 +1010,17 @@ const A = {
   },
   addTime: n => {
     const j = getJob(S.jobId); if (!j) return;
+    if (isMulti(j)) { addDayMin(j, today(), +n); save(); render(); toast('Aggiunti ' + fmtMin(+n) + ' a oggi · oggi ' + fmtMin(dayMin(j, today()))); return; }
     j.minutes = jobMinutes(j) + +n;
     if (j.timerStart) j.timerStart = Date.now();
     save(); render(); toast('Aggiunti ' + fmtMin(+n) + ' · totale ' + fmtMin(jobMinutes(j)));
   },
   resetTime: async () => {
     const j = getJob(S.jobId); if (!j) return;
+    if (isMulti(j)) {
+      if (!(await askConfirm('Azzerare il tempo di oggi?', `Le ore di oggi (${fmtMin(dayMin(j, today()))}) torneranno a zero. Le altre giornate restano.`, 'Azzera', 'Annulla'))) return;
+      if (j.days && j.days[today()]) j.days[today()].min = 0; j.timerStart = null; save(); render(); return;
+    }
     if (!(await askConfirm('Azzerare il tempo?', `Il tempo di questo lavoro (${fmtMin(jobMinutes(j))}) tornerà a zero.`, 'Azzera', 'Annulla'))) return;
     j.minutes = 0; j.timerStart = null; save(); render();
   },
@@ -1089,7 +1168,8 @@ document.addEventListener('input', e => {
   if ((e.target.id === 'tH' || e.target.id === 'tM') && S.jobId) {
     // Tempo scritto a mano: diventa il totale (se il cronometro gira, riparte da qui)
     const j = getJob(S.jobId); if (!j) return;
-    j.minutes = Math.max(0, num($('#tH').value) * 60 + num($('#tM').value));
+    const v = Math.max(0, num($('#tH').value) * 60 + num($('#tM').value));
+    if (isMulti(j)) { (j.days = j.days || {})[today()] = Object.assign(j.days[today()] || { note: '' }, { min: v }); } else j.minutes = v;
     if (j.timerStart) j.timerStart = Date.now();
     save();
     document.querySelectorAll(`[data-timer="${j.id}"]`).forEach(el => { el.textContent = fmtMin(jobMinutes(j)); });

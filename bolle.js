@@ -11,6 +11,11 @@ const B_ESITI = ['Lavoro completato', 'Da completare', 'Serve un nuovo intervent
 const B_UNITS = ['pz', 'm', 'kg', 'l', 'conf', 'rotolo', 'set'];
 const getBolla = id => db.bolle.find(b => b.id === id);
 const jobBolla = j => db.bolle.find(b => b.jobId === j.id);
+/** Bolle di un cantiere (una per SAL o per la fine), in ordine di data */
+const jobBolle = j => db.bolle.filter(b => b.jobId === j.id).sort((a, c) => (a.date || '').localeCompare(c.date || '') || (a.created || 0) - (c.created || 0));
+/** Bolla di un periodo di cantiere: giornate dal ... al ... */
+const bollaJobMulti = b => { const j = b.from && b.jobId && getJob(b.jobId); return j && isMulti(j) ? j : null; };
+const bollaDays = b => { const j = bollaJobMulti(b); return j ? jobDays(j).filter(s => s >= b.from && s <= b.date) : []; };
 function nextBollaNumber() {
   const y = new Date().getFullYear();
   const n = db.bolle.map(b => String(b.number || '')).filter(s => s.startsWith(y + '/')).map(s => parseInt(s.split('/')[1], 10) || 0);
@@ -18,6 +23,8 @@ function nextBollaNumber() {
 }
 /** Durata in minuti tra ora di inizio e di fine (anche a cavallo della mezzanotte) */
 function bollaMin(b) {
+  const jm = b.from && b.jobId && typeof getJob === 'function' && bollaJobMulti(b);
+  if (jm) return sum(bollaDays(b).map(s => dayMin(jm, s)));
   if (!b.start || !b.end) return 0;
   const [h1, m1] = b.start.split(':').map(Number), [h2, m2] = b.end.split(':').map(Number);
   let d = (h2 * 60 + m2) - (h1 * 60 + m1); if (d < 0) d += 1440;
@@ -76,8 +83,9 @@ function viewBolla(b) {
     </div>
     <div class="card"><h3>Intervento</h3>
       <div class="kv"><span>Data</span><span>${esc(fmtDate(b.date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }))}</span></div>
-      <div class="kv"><span>Orario</span><span>${b.start ? esc(b.start) + (b.end ? ' – ' + esc(b.end) : '') : '—'}</span></div>
-      <div class="kv"><span>Durata</span><span>${mins ? fmtMin(mins) : '—'}</span></div>
+      ${bollaJobMulti(b) ? `<div class="kv"><span>Periodo</span><span>${esc(fmtD(b.from))} – ${esc(fmtD(b.date))}</span></div>
+        <div class="kv"><span>Giornate</span><span>${bollaDays(b).length}</span></div>` : `<div class="kv"><span>Orario</span><span>${b.start ? esc(b.start) + (b.end ? ' – ' + esc(b.end) : '') : '—'}</span></div>`}
+      <div class="kv"><span>${bollaJobMulti(b) ? 'Ore totali' : 'Durata'}</span><span>${mins ? fmtMin(mins) : '—'}</span></div>
       <div class="kv"><span>Tecnico</span><span>${esc(b.tech || '—')}</span></div>
       <div class="kv"><span>Esito</span><span>${esc(b.esito || '—')}</span></div>
       ${b.showAmount ? `<div class="kv"><span>Importo</span><span>${eur(b.amount)}${b.pay ? ' · ' + esc(b.pay) : ''}</span></div>` : ''}
@@ -183,8 +191,13 @@ function bLineRow(l, i) {
 function fillFromJob(f, j, b) {
   if (!j) return;
   f.client.value = j.client || f.client.value; f.phone.value = j.phone || f.phone.value; f.address.value = j.address || f.address.value;
-  if (j.date) f.date.value = j.date;
-  if (j.time) { f.start.value = j.time; if (j.minutes) f.end.value = addMin(j.time, Math.round(jobMinutes(j))); }
+  if (isMulti(j)) { // cantiere: periodo dalla bolla precedente (o dall'inizio) a oggi
+    const prev = jobBolle(j).filter(x => x !== b).pop(), t = today();
+    let from = j.date; if (prev && prev.date >= j.date) { const d = parseISO(prev.date); d.setDate(d.getDate() + 1); from = iso(d); }
+    f.from.value = from; f.date.value = t < from ? from : t > j.end ? j.end : t;
+    f.esito.value = f.date.value >= j.end ? 'Lavoro completato' : 'Da completare';
+  } else if (j.date) f.date.value = j.date;
+  if (j.time && !isMulti(j)) { f.start.value = j.time; if (j.minutes) f.end.value = addMin(j.time, Math.round(jobMinutes(j))); }
   if (!f.richiesta.value) f.richiesta.value = j.title || '';
   if (num(j.amount)) { f.amount.value = numIn(num(j.amount)); }
   if (j.paid && j.payMethod) f.pay.value = j.payMethod;
@@ -203,9 +216,11 @@ function bollaForm(b, jobId) {
   const jobs = db.jobs.filter(x => x.status !== 'annullato').sort((a, c) => Math.abs(parseISO(a.date) - Date.now()) - Math.abs(parseISO(c.date) - Date.now())).slice(0, 60);
   if (b.jobId && !jobs.find(x => x.id === b.jobId) && getJob(b.jobId)) jobs.unshift(getJob(b.jobId));
   const body = `
-    <label>Lavoro collegato<select name="jobId">${opt('', b.jobId || '', '— Nessuno —')}${jobs.map(x => { const other = db.bolle.find(o => o !== b && o.jobId === x.id); return `<option value="${x.id}" ${x.id === b.jobId ? 'selected' : ''} ${other ? 'disabled' : ''}>${esc(`${fmtDate(x.date, { day: 'numeric', month: 'short' })}${x.time ? ' ' + x.time : ''} · ${x.title || 'Lavoro'}${x.client ? ' · ' + x.client : ''}${other ? ' (ha già la bolla n. ' + other.number + ')' : ''}`)}</option>`; }).join('')}</select></label>
+    <label>Lavoro collegato<select name="jobId">${opt('', b.jobId || '', '— Nessuno —')}${jobs.map(x => { const other = !isMulti(x) && db.bolle.find(o => o !== b && o.jobId === x.id); return `<option value="${x.id}" ${x.id === b.jobId ? 'selected' : ''} ${other ? 'disabled' : ''}>${esc(`${fmtDate(x.date, { day: 'numeric', month: 'short' })}${x.time ? ' ' + x.time : ''} · ${x.title || 'Lavoro'}${x.client ? ' · ' + x.client : ''}${other ? ' (ha già la bolla n. ' + other.number + ')' : ''}`)}</option>`; }).join('')}</select></label>
     <div class="row"><label>Numero<input name="number" value="${esc(b.number)}"><span class="small out" id="bDupW"></span></label>
-      <label>Data<input type="date" name="date" value="${esc(b.date)}"></label></div>
+      <label class="b-per">Periodo dal<input type="date" name="from" value="${esc(b.from || '')}"></label>
+      <label><span class="b-dl">${b.from ? 'al' : 'Data'}</span><input type="date" name="date" value="${esc(b.date)}"></label></div>
+    <p class="muted small b-per" style="margin:-6px 0 12px">Cantiere: la bolla riassume le giornate e le ore di questo periodo.</p>
     <div class="row"><label>Ora inizio<input type="time" name="start" value="${esc(b.start)}"></label>
       <label>Ora fine<input type="time" name="end" value="${esc(b.end)}"></label></div>
     <div class="totbox"><span>Durata</span><span id="bDur">${bollaMin(b) ? fmtMin(bollaMin(b)) : '—'}</span></div>
@@ -236,7 +251,7 @@ function bollaForm(b, jobId) {
       const n = document.querySelectorAll('#bLines .qline').length, lines = [];
       for (let i = 0; i < n; i++) lines.push({ desc: (d['bd_' + i] || '').trim(), qty: Math.abs(num(d['bq_' + i])) || 1, unit: d['bu_' + i] || 'pz' });
       Object.assign(b, {
-        jobId: d.jobId, number: d.number.trim(), date: d.date || b.date || today(), start: d.start, end: d.end, tech: d.tech.trim(),
+        jobId: d.jobId, number: d.number.trim(), date: d.date || b.date || today(), from: getJob(d.jobId) && isMulti(getJob(d.jobId)) ? (d.from || '') : '', start: d.start, end: d.end, tech: d.tech.trim(),
         client: d.client.trim(), phone: d.phone.trim(), email: d.email.trim(), address: d.address.trim(), tipo: d.tipo,
         richiesta: d.richiesta.trim(), eseguiti: d.eseguiti.trim(), lines, esito: d.esito, notes: d.notes.trim(),
         showAmount: !!d.showAmount, amount: Math.abs(num(d.amount)), pay: d.pay
@@ -249,7 +264,7 @@ function bollaForm(b, jobId) {
       const j = b.jobId && getJob(b.jobId);
       if (j) { // il lavoro collegato prende numero della bolla, tempo e stato
         j.bolla = b.number;
-        if (!j.minutes && bollaMin(b)) j.minutes = bollaMin(b);
+        if (!isMulti(j) && !j.minutes && bollaMin(b)) j.minutes = bollaMin(b);
         if (b.esito === 'Lavoro completato' && j.status === 'programmato') j.status = 'completato';
         save();
       }
@@ -287,7 +302,9 @@ function bollaForm(b, jobId) {
         }
       });
       // scegliendo il lavoro, la bolla si compila con i suoi dati
-      f.jobId.addEventListener('change', () => { const j = getJob(f.jobId.value); if (j) { fillFromJob(f, j, b); dur(); } });
+      const per = () => { const j = getJob(f.jobId.value), m = !!(j && isMulti(j)); f.querySelectorAll('.b-per').forEach(x => x.hidden = !m); f.querySelector('.b-dl').textContent = m ? 'al' : 'Data'; };
+      f.jobId.addEventListener('change', () => { const j = getJob(f.jobId.value); if (j) { fillFromJob(f, j, b); dur(); } per(); });
+      per();
       if (isNew && jobId) { fillFromJob(f, getJob(jobId), b); dur(); setTimeout(() => f.dispatchEvent(new Event('change')), 0); } // dati subito visibili, salvataggio appena pronto
     }
   });
@@ -331,7 +348,9 @@ function bollaPdf(b, jspdf, photos = []) {
   const half = (R - M - 6) / 2, bx2 = M + half + 6;
   const cl = [[b.client, 'bold'], [b.address], [b.phone && 'Tel. ' + b.phone], [b.email]].filter(x => x[0]);
   const mins = bollaMin(b);
-  const iv = [['Tipo', b.tipo], ['Orario', b.start ? b.start + (b.end ? ' – ' + b.end : '') : ''], ['Durata', mins ? fmtMin(mins) : ''], ['Tecnico', b.tech]].filter(x => x[1]);
+  const jm = bollaJobMulti(b), bd = jm ? bollaDays(b) : [];
+  const iv = (jm ? [['Tipo', b.tipo], ['Periodo', fmtD(b.from) + ' – ' + fmtD(b.date)], ['Giornate', String(bd.length)], ['Ore', mins ? fmtMin(mins) : ''], ['Tecnico', b.tech]]
+    : [['Tipo', b.tipo], ['Orario', b.start ? b.start + (b.end ? ' – ' + b.end : '') : ''], ['Durata', mins ? fmtMin(mins) : ''], ['Tecnico', b.tech]]).filter(x => x[1]);
   font('normal', 10, 25);
   const clL = cl.map(([t, st]) => [wrap(t, half - 8), st]), hC = 9 + clL.reduce((a, [l]) => a + l.length * 4.8, 0) + 2, hI = 9 + iv.length * 5.2 + 2, hB = Math.max(hC, hI, 22);
   doc.setFillColor(243, 245, 249); doc.roundedRect(M, y, half, hB, 2, 2, 'F'); doc.roundedRect(bx2, y, half, hB, 2, 2, 'F');
@@ -341,6 +360,22 @@ function bollaPdf(b, jspdf, photos = []) {
   y += hB + 8;
   section('Richiesta del cliente / guasto segnalato', b.richiesta);
   section('Lavori eseguiti', b.eseguiti);
+  // cantiere: giornate del periodo
+  if (bd.length) {
+    need(20); font('bold', 9, ACC); doc.text('GIORNATE DI LAVORO', M, y); y += 2.5;
+    const head = () => { doc.setFillColor(...ACC); doc.rect(M, y, R - M, 7, 'F'); font('bold', 8.5, 255); doc.text('GIORNO', M + 2, y + 4.8); doc.text('ORE', 75, y + 4.8, { align: 'right' }); doc.text('NOTE', 82, y + 4.8); y += 7; };
+    head();
+    bd.forEach((s, i) => {
+      const n = ((jm.days || {})[s] || {}).note || '', m = dayMin(jm, s);
+      font('normal', 9.5, 25); const nl = wrap(n, R - 84), h = Math.max(1, nl.length) * 4.4 + 3;
+      if (need(h)) head();
+      if (i % 2) { doc.setFillColor(248, 249, 252); doc.rect(M, y, R - M, h, 'F'); }
+      font('normal', 9.5, 25); doc.text(pdfTx(fmtDate(s, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })), M + 2, y + 4.8);
+      doc.text(m ? fmtMin(m) : '—', 75, y + 4.8, { align: 'right' }); if (n) doc.text(nl, 82, y + 4.8);
+      y += h;
+    });
+    font('bold', 9.5, 25); doc.text(pdfTx('Totale ' + fmtMin(mins)), 75, y + 5, { align: 'right' }); y += 11;
+  }
   // materiali
   const lines = (b.lines || []).filter(l => (l.desc || '').trim());
   if (lines.length) {
@@ -409,7 +444,7 @@ async function makeBollaPdf(b) {
 Object.assign(A, {
   openBolla: id => go({ bollaId: id }),
   editBolla: id => bollaForm(getBolla(id)),
-  newBollaForJob: id => { const ex = db.bolle.find(b => b.jobId === id); if (ex) A.openBolla(ex.id); else bollaForm(null, id); },
+  newBollaForJob: id => { const ex = db.bolle.find(b => b.jobId === id); if (ex && !isMulti(getJob(id))) A.openBolla(ex.id); else bollaForm(null, id); },
   moreBolle: () => { S.bShow = (S.bShow || PAGE) + PAGE * 2; $('#list').innerHTML = bolleList(); },
   signClient: async id => {
     const b = getBolla(id); if (!b) return;
