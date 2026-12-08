@@ -196,6 +196,9 @@ function invFromRate(j, r) {
   if (b) f.bollaId = b.id;
   const prev = db.fatture.filter(x => (invClientName(x) || '').toLowerCase() === client.trim().toLowerCase()).pop();
   if (prev) { ['clTipo', 'clNome', 'clCognome', 'clRagione', 'clCf', 'clPiva', 'clVia', 'clCivico', 'clCap', 'clComune', 'clProv', 'clSdi', 'clPec'].forEach(k => { if (prev[k]) f[k] = prev[k]; }); f.nameCheck = false; }
+  // con alcune cifre lo scorporo dell'IVA non torna al centesimo: l'arrotondamento fa coincidere il totale con l'importo della rata
+  const t0 = invTotals(f), diff = r2(gross - t0.tot);
+  if (diff && Math.abs(diff) <= 0.02) { f.arr = diff; f.arrBase = t0.tot; }
   if (invTotals(f).exempt > 77.47) f.bollo = true;
   logInv(f, `${invKind(f)} per ${name.toLowerCase()} del lavoro "${work}"`);
   return f;

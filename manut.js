@@ -79,7 +79,7 @@ function mnBanner() {
 function viewManutOne(m) {
   const bk = mnBooked(m), off = m.active === false;
   const hist = db.jobs.filter(j => j.manutId === m.id || (m.jobIds || []).includes(j.id)).sort((a, b) => byDateTime(b, a));
-  const tel = (m.phone || '').replace(/[^\d+]/g, '');
+  const tel = telFirst(m.phone);
   return {
     title: 'Manutenzione',
     html: `<div class="card jh">
@@ -185,7 +185,7 @@ function mnWaText(m) {
   return `Buongiorno${m.client ? ' ' + m.client : ''}, ${who ? 'sono ' + who + '. ' : ''}È il momento della manutenzione${m.what ? ' (' + m.what.toLowerCase() + ')' : ''}${m.impianto ? ' di ' + m.impianto : ''}. Quando le andrebbe bene fissare l'appuntamento?`;
 }
 function mnWaDialog(m) {
-  let t = String(m.phone || '').replace(/\D/g, ''); if (t.startsWith('00')) t = t.slice(2); else if (!t.startsWith('39') || t.length <= 10) t = '39' + t;
+  const t = waNum(m.phone);
   const el = document.createElement('div'); el.className = 'ask-wrap';
   el.innerHTML = `<div class="ask" role="dialog" aria-label="Messaggio WhatsApp"><h2>Messaggio al cliente</h2>
     <textarea class="mn-msg" rows="6" style="width:100%;margin:6px 0 12px">${esc(mnWaText(m))}</textarea>

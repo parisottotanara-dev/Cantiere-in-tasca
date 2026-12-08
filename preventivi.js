@@ -91,7 +91,7 @@ function viewQuote(q) {
         <button class="btn solid" data-a="shareQuote" data-id="${q.id}">${ICON.share} Invia al cliente</button>
         <button class="btn" data-a="downloadQuote" data-id="${q.id}">${ICON.download} Scarica PDF</button>
         <button class="btn" data-a="editQuote" data-id="${q.id}">${ICON.edit} Modifica</button>
-        ${q.phone ? `<a class="btn" href="tel:${esc(q.phone.replace(/[^\d+]/g, ''))}">${ICON.phone} Chiama</a>` : ''}
+        ${q.phone ? `<a class="btn" href="tel:${esc(telFirst(q.phone))}">${ICON.phone} Chiama</a>` : ''}
       </div>
       ${job ? `<button class="btn green full" data-a="openJob" data-id="${job.id}">Apri il lavoro collegato →</button>`
         : `<button class="btn green full" data-a="jobFromQuote" data-id="${q.id}">${ICON.check} Il cliente ha accettato: crea il lavoro</button>`}
@@ -357,10 +357,12 @@ function loadJsPdf() {
 }
 // i caratteri non stampabili dal font del PDF (es. emoji) vengono tolti
 /** Lettere fuori dall'alfabeto latino di base: si usa la più vicina (Ł→L, ś→s, ő→o); emoji e simili si tolgono */
-const TRANSLIT = { 'Ł': 'L', 'ł': 'l', 'Đ': 'D', 'đ': 'd', 'Œ': 'OE', 'œ': 'oe', 'ı': 'i', 'Ħ': 'H', 'ħ': 'h', 'ß': 'ss' };
+const TRANSLIT = { 'Ł': 'L', 'ł': 'l', 'Đ': 'D', 'đ': 'd', 'Œ': 'OE', 'œ': 'oe', 'ı': 'i', 'Ħ': 'H', 'ħ': 'h', 'ß': 'ss', '≥': '>=', '≤': '<=', '≠': '<>', '≈': '~', '−': '-', '→': '->', '←': '<-', '∅': 'Ø', '⌀': 'Ø', 'Ω': 'ohm', '√': 'rad.', '∞': 'inf.', '′': "'", '″': '"', '✓': 'v', '✔': 'v', '☐': '[ ]', '☑': '[x]', '№': 'n.' };
 const translit = s => String(s ?? '').replace(/[^\x00-\xFF€‚„…–—‘’“”•]/g, ch => TRANSLIT[ch] || ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x00-\xFF]/g, ''));
 const pdfTx = s => translit(s).replace(/[   ]/g, ' ').replace(/[^\n\x20-\x7E\xA1-\xFF€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]/g, '');
 const pdfMoney = n => pdfTx(eur(n));
+/** Caratteri che il PDF non sa stampare (ideogrammi, emoji…) e che quindi spariscono */
+const pdfLost = s => [...new Set([...String(s || '').normalize('NFC')].filter(ch => ch.trim() && !pdfTx(ch)))].join(' ');
 function quotePdf(q, jspdf) {
   const { jsPDF } = jspdf;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });

@@ -14,8 +14,12 @@
      Senza rete le modifiche restano in attesa e partono appena torna la connessione, anche se
      nel frattempo l'app è stata chiusa (al riavvio il confronto le ritrova).
    - Le modifiche fatte sugli altri dispositivi arrivano da sole (ascolto in tempo reale).
-     Se la stessa scheda è stata cambiata anche qui e non ancora inviata, vince quella di qui,
-     che viene inviata subito dopo: in pratica vince l'ultima modifica.
+   - Se la stessa scheda è stata cambiata su due dispositivi (per esempio uno era senza rete),
+     l'invio se ne accorge (confronta la versione online con l'ultima che conosceva) e unisce le
+     modifiche campo per campo, partendo dall'ultima versione comune salvata sul telefono: le foto
+     aggiunte di qua e le note scritte di là restano tutte e due. Solo se lo stesso campo è stato
+     cambiato in modo diverso vince questo dispositivo. Una dichiarazione emessa o una fattura con
+     il numero vince sempre su una bozza, così un documento già consegnato non torna indietro.
    - Una scheda eliminata diventa un "segnaposto eliminato" online, così sparisce anche altrove.
    - Al primo accesso, se telefono e account hanno dati diversi, l'app chiede cosa fare.
      Prima salva da sola una copia dei dati del telefono (ripristinabile dalla sezione Account). */
@@ -253,7 +257,7 @@ async function syLink(u) {
     const snap = await syItems().get({ source: 'server' });
     const rem = new Map();
     snap.forEach(d => { const x = d.data(); if (x.ts && syTsGt(x.ts, st.ts)) st.ts = { s: x.ts.seconds, n: x.ts.nanoseconds }; if (!x.del) rem.set(d.id, x.j); });
-    rem.forEach((j, k) => { st.h[k] = syHash(j); });
+    rem.forEach((j, k) => { st.h[k] = syHash(j); sySetBase(k, j); });
     const loc = syLocal();
     const nRem = [...rem.keys()].filter(k => !k.startsWith('settings~')).length, nLoc = loc.size - 1;
     let mode;
@@ -314,31 +318,130 @@ async function syPush() {
   const st = SY.st;
   if (db.settings.owner !== st.uid) db.settings.owner = st.uid; // anche dopo "Cancella tutto" o un ripristino
   try {
+    if (navigator.onLine === false) { SY.pending = syChanges().length; syStatus(SY.pending ? 'sending' : 'ok'); return; } // riparte da sola quando torna la rete
     await syPushAtt();
-    const ops = syChanges(), TS = firebase.firestore.FieldValue.serverTimestamp(), col = syItems();
+    const ops = syChanges().filter(([, v]) => !(v && v.j.length > 1000000)); // troppo grande per un documento (non succede con schede normali)
     SY.pending = ops.length;
     if (ops.length) syStatus('sending');
-    for (let i = 0; i < ops.length; i += 300) {
-      const part = ops.slice(i, i + 300), b = SY.fs.batch();
-      part.forEach(([k, v]) => {
-        if (v && v.j.length > 1000000) return; // troppo grande per un documento (non succede con schede normali)
-        b.set(col.doc(k), v ? { j: v.j, ts: TS, del: false } : { j: '', ts: TS, del: true });
-      });
-      await b.commit();
+    const lost = [];
+    for (let i = 0; i < ops.length; i += 200) {
+      const part = ops.slice(i, i + 200), out = await syCommit(part, st);
       if (SY.st !== st) return; // nel frattempo è uscito dall'account
-      part.forEach(([k, v]) => { if (v) st.h[k] = v.h; else delete st.h[k]; });
+      let merged = 0;
+      for (const o of out) {
+        if (o.apply != null) { if (syApplyMerged(o)) merged++; if (o.lost) lost.push(o.lost); }
+        if (o.h) { st.h[o.k] = o.h; sySetBase(o.k, o.j); } else { delete st.h[o.k]; sySetBase(o.k, null); }
+      }
       SY.pending = Math.max(0, SY.pending - part.length);
       sySaveState();
+      if (merged) { save(); if (document.querySelector('.sheet-wrap, .ask-wrap')) SY.pendingRender = true; else render(); }
     }
+    if (lost.length) toast(`${lost.join(', ')}: già emess${lost.length > 1 ? 'e' : 'a'} su un altro dispositivo, le modifiche fatte qui alla bozza non sono state tenute`);
     SY.lastOk = Date.now(); SY.err = ''; syStatus('ok');
   } catch (e) {
-    SY.err = syErr(e); syStatus('error');
+    const off = navigator.onLine === false || /unavailable|offline/i.test((e && (e.code || e.message)) || '');
+    SY.err = syErr(e); syStatus(off ? 'sending' : 'error');
     SY.dirty = true; // riprova fra un po'
-    clearTimeout(SY.timer); SY.timer = setTimeout(syPush, 30000);
+    clearTimeout(SY.timer); SY.timer = setTimeout(syPush, off ? 15000 : 30000);
   } finally {
     SY.busy = false;
     if (SY.dirty && SY.st === st) sySchedule(1000);
   }
+}
+/* ---------- Stessa scheda cambiata su due dispositivi ----------
+   Per ogni scheda il telefono tiene l'ultima versione comune con l'account (la "base"). Se all'invio
+   la versione online non è più quella che conosceva, unisce: base + modifiche di qui + modifiche di là. */
+const syBaseQ = new Map(); let syBaseT = null;
+const syBaseKey = k => 'syb:' + SY.st.uid + ':' + k;
+function sySetBase(k, j) { if (!SY.st) return; syBaseQ.set(syBaseKey(k), j == null ? null : j); clearTimeout(syBaseT); syBaseT = setTimeout(syFlushBase, 400); }
+async function syFlushBase() {
+  const e = [...syBaseQ]; syBaseQ.clear(); if (!e.length) return;
+  try { const d = await idb(), t = d.transaction('kv', 'readwrite'), os = t.objectStore('kv'); e.forEach(([k, v]) => v == null ? os.delete(k) : os.put(v, k)); } catch (x) {}
+}
+async function syGetBase(k) {
+  const kk = syBaseKey(k);
+  if (syBaseQ.has(kk)) { const v = syBaseQ.get(kk); return v ? JSON.parse(v) : null; }
+  try { const j = await idbGet(kk); return j ? JSON.parse(j) : null; } catch (e) { return null; }
+}
+const SY_NOB = Symbol('senza base');
+const syEq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const syIsObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+/** Unione a tre vie di un valore: base comune, versione di qui, versione online */
+function syMerge3(b, l, r) {
+  if (syEq(l, r)) return l;
+  if (b !== SY_NOB) { if (syEq(l, b)) return r; if (syEq(r, b)) return l; }
+  // cambiato da tutte e due le parti
+  if (syIsObj(l) && syIsObj(r)) {
+    const bo = b === SY_NOB ? SY_NOB : syIsObj(b) ? b : {}, o = {};
+    for (const k of new Set([...Object.keys(r), ...Object.keys(l)])) { const v = syMerge3(bo === SY_NOB ? SY_NOB : bo[k], l[k], r[k]); if (v !== undefined) o[k] = v; }
+    return o;
+  }
+  if (Array.isArray(l) && Array.isArray(r)) {
+    const ba = b !== SY_NOB && Array.isArray(b) ? b : [], all = [...ba, ...l, ...r];
+    if (all.every(x => syIsObj(x) && x.id != null)) { // foto, rate…: per elemento
+      const B = new Map(ba.map(x => [x.id, x])), L = new Map(l.map(x => [x.id, x])), R = new Map(r.map(x => [x.id, x])), out = [];
+      for (const x of r) { if (L.has(x.id)) out.push(syMerge3(B.has(x.id) ? B.get(x.id) : (b === SY_NOB ? SY_NOB : undefined), L.get(x.id), x)); else if (!B.has(x.id)) out.push(x); } // tolta qui → resta tolta
+      for (const x of l) if (!R.has(x.id) && !B.has(x.id)) out.push(x); // aggiunta qui
+      return out;
+    }
+    if (all.every(x => syIsObj(x) && x.at != null && x.id == null)) { // registro delle operazioni: tutte e due, in ordine di tempo
+      const m = new Map(); [...l, ...r].forEach(x => m.set(JSON.stringify(x), x)); return [...m.values()].sort((x, y) => x.at - y.at);
+    }
+  }
+  return l === undefined && b === SY_NOB ? r : l; // stesso campo cambiato in modo diverso: vince questo dispositivo
+}
+/** Documenti "chiusi": una dichiarazione emessa o una fattura con numero non torna bozza */
+function syRank(c, r) {
+  if (!r) return 0;
+  if (c === 'dico') return r.status === 'emessa' ? 2 : 0;
+  if (c === 'fatture') return ['commercialista', 'emessa'].includes(r.status) ? 2 : r.num ? 1 : 0;
+  return 0;
+}
+function syMergeRec(c, b, l, r) {
+  const rl = syRank(c, l), rr = syRank(c, r);
+  if (rr > rl) return r;
+  if (rl > rr) return l;
+  return syMerge3(b ? b : SY_NOB, l, r);
+}
+/** Invio con controllo: scrive solo se online c'è ancora la versione che questo telefono conosceva; altrimenti unisce */
+async function syCommit(part, st) {
+  const col = syItems(), TS = firebase.firestore.FieldValue.serverTimestamp(), bases = new Map();
+  let out = [];
+  await SY.fs.runTransaction(async t => {
+    out = [];
+    const snaps = await Promise.all(part.map(([k]) => t.get(col.doc(k))));
+    for (let i = 0; i < part.length; i++) {
+      const [k, v] = part[i], x = snaps[i].exists ? snaps[i].data() : null, known = st.h[k];
+      const rj = x && !x.del ? x.j : null, rh = rj != null ? syHash(rj) : null;
+      if (rj == null || rh === known) { // nessuno l'ha cambiata nel frattempo
+        t.set(col.doc(k), v ? { j: v.j, ts: TS, del: false } : { j: '', ts: TS, del: true });
+        out.push({ k, h: v ? v.h : null, j: v ? v.j : null }); continue;
+      }
+      if (!v) { out.push({ k, apply: rj, h: rh, j: rj }); continue; } // eliminata qui ma cambiata là: si tiene
+      const c = k.slice(0, k.indexOf('~'));
+      if (!bases.has(k)) bases.set(k, known ? await syGetBase(k) : null);
+      const base = bases.get(k), l = JSON.parse(v.j), r = JSON.parse(rj);
+      const m = c === 'settings' ? syMerge3(base || SY_NOB, l, r) : syMergeRec(c, base, l, r), mj = JSON.stringify(m);
+      const lost = syRank(c, r) > syRank(c, l) && base && !syEq(l, base) ? (c === 'dico' ? 'Dichiarazione n. ' + dicoLabel(r) : 'Fattura n. ' + invLabel(r)) : '';
+      if (mj !== rj) t.set(col.doc(k), { j: mj, ts: TS, del: false });
+      out.push({ k, apply: mj, lj: v.j, h: syHash(mj), j: mj, lost });
+    }
+  });
+  return out;
+}
+/** Porta sul telefono il risultato dell'unione (se intanto la scheda è stata toccata ancora, unisce anche quello) */
+function syApplyMerged(o) {
+  const sep = o.k.indexOf('~'), c = o.k.slice(0, sep), id = o.k.slice(sep + 1), r = JSON.parse(o.apply);
+  if (c === 'settings') { const now = JSON.stringify(sySettings()); syApplySettings(o.lj && now !== o.lj ? syMerge3(JSON.parse(o.lj), JSON.parse(now), r) : r); return true; }
+  if (!db[c]) return false;
+  const cur = db[c].find(x => x.id === id);
+  if (cur) {
+    const now = syRecHash(cur).j, m = o.lj && now !== o.lj ? syMergeRec(c, JSON.parse(o.lj), JSON.parse(now), r) : r;
+    if (now === JSON.stringify(m)) return false;
+    Object.keys(cur).forEach(kk => delete cur[kk]); Object.assign(cur, m);
+  } else db[c].push(r);
+  const need = recAttIds(r).filter(x => !SY.st.att[x]); if (need.length) setTimeout(() => syPullAtt(need), 0);
+  return true;
 }
 /* Foto allegate alle fatture: divise in pezzi da ~700 KB (un documento online non può superare 1 MB) */
 const SY_CHUNK = 700000;
@@ -416,24 +519,24 @@ function syApply(docs) {
       const lj = JSON.stringify(sySettings()), lh = syHash(lj);
       if (lh !== rh && h[k] !== undefined && lh !== h[k]) continue; // cambiate anche qui e non ancora inviate: vincono quelle di qui
       if (lh !== rh) { syApplySettings(JSON.parse(x.j)); changed++; }
-      h[k] = rh; continue;
+      h[k] = rh; sySetBase(k, x.j); continue;
     }
     if (!idx[c]) continue;
     const cur = idx[c].get(id), lh = cur ? syRecHash(cur).h : null;
     if (x.del) {
       if (!cur) { delete h[k]; continue; }
       if (h[k] !== undefined && lh !== h[k]) continue; // modificata qui dopo: resta (e verrà rinviata)
-      db[c] = db[c].filter(r => r !== cur); idx[c].delete(id); delete h[k]; changed++;
+      db[c] = db[c].filter(r => r !== cur); idx[c].delete(id); delete h[k]; sySetBase(k, null); changed++;
       continue;
     }
     const rh = syHash(x.j);
     if (rh === h[k]) continue;            // già nostra
-    if (lh === rh) { h[k] = rh; continue; } // identica
+    if (lh === rh) { h[k] = rh; sySetBase(k, x.j); continue; } // identica
     if (h[k] !== undefined && lh !== h[k]) continue; // modificata (o eliminata) qui e non ancora inviata
     const r = JSON.parse(x.j);
     if (cur) { Object.keys(cur).forEach(kk => delete cur[kk]); Object.assign(cur, r); }
     else { db[c].push(r); idx[c].set(id, r); }
-    h[k] = rh; changed++;
+    h[k] = rh; sySetBase(k, x.j); changed++;
     for (const id of recAttIds(r)) if (!st.att[id]) needAtt.push(id);
   }
   sySaveState();

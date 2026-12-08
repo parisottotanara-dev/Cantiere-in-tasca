@@ -99,6 +99,9 @@ function dicoCheck(d) {
   else if (d.date > today()) err.push('La data non può essere nel futuro');
   if (d.progetto === 'professionista' && !d.progettoAtt) warn.push('Il progetto del professionista non è allegato: consegnalo al cliente insieme alla dichiarazione');
   if (!(B.dcTimbro && B.dcTimbro.id)) warn.push('Nessun timbro caricato: il PDF avrà solo le firme');
+  const lost = pdfLost([d.committente, d.descr, d.tipoAltro, d.gas, d.potenza, d.comune, d.via, d.civico, d.proprietario, d.progettista, d.norma, d.relNote, d.precedenti, d.facoltativi]
+    .concat(...(d.materiali || []).map(m => [m.desc, m.marca, m.conf, m.unit])).join(' '));
+  if (lost) warn.push(`Questi caratteri non si possono stampare nel PDF e verranno tolti: ${lost}. Scrivili con lettere normali.`);
   return { err, warn };
 }
 const nextDicoNum = year => 1 + Math.max(0, ...(db.dico || []).filter(x => x.num && (x.date || '').slice(0, 4) === year).map(x => +x.num));
@@ -143,6 +146,8 @@ function viewDico(d) {
   const B = dcBiz(d), chk = dicoCheck(d), lk = dicoLocked(d);
   const job = d.jobId && getJob(d.jobId), bo = d.bollaId && getBolla(d.bollaId);
   const old = d.replaces && getDico(d.replaces.id), nw = d.replacedBy && getDico(d.replacedBy);
+  // stesso numero emesso su due telefoni senza rete: va corretta una delle due
+  const dup = lk && !d.replacedBy ? (db.dico || []).filter(x => x !== d && x.num && +x.num === +d.num && !x.replacedBy && (x.date || '').slice(0, 4) === (d.date || '').slice(0, 4)) : [];
   loadJsPdf().catch(() => {});
   const L = d.lettere || [];
   const sig = (s, who, act) => `<div class="sigbox">${sigHas(s) ? `<img src="${sigSrc(s)}" alt="Firma ${who}">` : '<div class="sig-empty">Non firmata</div>'}
@@ -160,6 +165,7 @@ function viewDico(d) {
       <div style="margin-top:6px">${d.replacedBy ? '<span class="chip red">Sostituita</span>' : lk ? '<span class="chip green">Emessa</span>' : '<span class="chip amber">Bozza</span>'}
         ${L.length ? `<span class="chip">Lettera ${esc(L.join(', '))}</span>` : ''}</div>
       ${d.replaces ? `<div class="small" style="margin-top:8px">Sostituisce la dichiarazione n. ${esc(d.replaces.label)} del ${esc(fmtD(d.replaces.date))}${old ? ` · <button class="link small" data-a="openDico" data-id="${old.id}">apri</button>` : ''}</div>` : ''}
+      ${dup.length ? `<div class="hint" style="background:var(--amber-soft);margin:10px 0 0"><b>Numero doppio:</b> c'è un'altra dichiarazione con lo stesso numero ${esc(dicoLabel(d))} (${esc(dup[0].committente || 'senza committente')}). Succede se le emetti su due telefoni senza rete. Correggi una delle due con "Correggi con una nuova dichiarazione": prenderà un numero nuovo. <button class="link" data-a="openDico" data-id="${dup[0].id}">Apri l'altra →</button></div>` : ''}
       ${nw ? `<div class="hint" style="background:var(--red-soft);margin:10px 0 0">Questa dichiarazione è stata sostituita dalla ${nw.num ? 'n. ' + esc(dicoLabel(nw)) : 'nuova dichiarazione (bozza)'}. <button class="link" data-a="openDico" data-id="${nw.id}">Apri la nuova →</button></div>` : ''}
       <div class="actions">
         ${lk ? `<button class="btn solid" data-a="shareDico" data-id="${d.id}">${ICON.share} Invia al cliente</button>
@@ -446,14 +452,25 @@ function dicoBizForm() {
 /** File scelto dal telefono → archivio a parte ('att:<id>'). Le foto si rimpiccioliscono. */
 async function dicoReadFile(file, max) {
   try {
+    if ((/pdf/.test(file.type || '') || /\.pdf$/i.test(file.name || '')) && file.size > 8 * 1048576) { alert(`"${file.name}" è troppo grande (massimo 8 MB).`); return null; }
     let data = await new Promise((r, j) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = j; fr.readAsDataURL(file); });
-    let type = file.type || '', name = file.name || 'allegato';
+    let type = file.type || (/\.pdf$/i.test(file.name || '') ? 'application/pdf' : ''), name = file.name || 'allegato';
     if (/^image\//.test(type) && !/svg/.test(type)) { data = await shrinkImage(data, max || 1600, 0.85); type = 'image/jpeg'; name = name.replace(/\.\w+$/, '') + '.jpg'; }
     else if (!/pdf/.test(type)) { alert('Scegli un PDF o una foto.'); return null; }
     else if (file.size > 8 * 1048576) { alert(`"${file.name}" è troppo grande (massimo 8 MB).`); return null; }
+    else { const pb = await dicoPdfProblem(dataUrlBytes(data)); if (pb) { alert(`"${name}" ${pb}`); return null; } }
     const id = uid(); await idbSet('att:' + id, data);
     return { id, type, name, at: Date.now() };
   } catch (e) { alert('Non riesco a leggere il file. Prova con un altro.'); return null; }
+}
+/** Controlla che un PDF si possa unire alla dichiarazione: null se va bene, altrimenti il motivo */
+async function dicoPdfProblem(bytes) {
+  let PL; try { PL = await loadPdfLib(); } catch (e) { return null; } // senza la libreria (prima volta senza rete) non si può controllare
+  try { const x = await PL.PDFDocument.load(bytes, { updateMetadata: false }); return x.getPageCount() ? null : 'non ha pagine. Scaricalo di nuovo o carica una foto delle pagine.'; }
+  catch (e) {
+    if (/encrypt/i.test(e && e.message || '')) return 'è protetto da password: non si può unire alla dichiarazione. Carica una foto o uno screenshot delle pagine, oppure stampalo come nuovo PDF.';
+    return 'sembra rovinato: non riesco ad aprirlo. Scaricalo di nuovo o carica una foto delle pagine.';
+  }
 }
 /** Tutti i riferimenti a immagini e file delle dichiarazioni (anche quelli fotografati nelle emesse) */
 function dicoAttIds() {
@@ -493,15 +510,13 @@ function drawPad(base) {
   return new Promise(resolve => {
     const el = document.createElement('div'); el.className = 'dc-pad';
     el.innerHTML = `<div class="dc-top"><button type="button" class="link" data-p="x">Annulla</button><b>Schema dell'impianto</b><button type="button" class="link bold" data-p="ok">Salva</button></div>
-      <div class="dc-tools"><button type="button" class="btn on" data-p="thin">✏️ Sottile</button><button type="button" class="btn" data-p="thick">🖊️ Spesso</button>
-        <button type="button" class="btn" data-p="text">🔤 Scritta</button><button type="button" class="btn" data-p="undo" aria-label="Indietro">↩︎</button><button type="button" class="btn" data-p="clear" aria-label="Cancella tutto">🗑</button></div>
+      <div class="dc-tools"><button type="button" class="btn on" data-p="thin"><span class="ic">✏️ </span>Sottile</button><button type="button" class="btn" data-p="thick"><span class="ic">🖊️ </span>Spesso</button>
+        <button type="button" class="btn" data-p="text"><span class="ic">🔤 </span>Scritta</button><button type="button" class="btn" data-p="undo" aria-label="Indietro">↩︎</button><button type="button" class="btn" data-p="clear" aria-label="Cancella tutto">🗑</button></div>
       <div class="dc-area"><canvas></canvas><div class="dc-hint">Disegna con il dito: tubi, linee, apparecchi. Con "Scritta" aggiungi i nomi (es. caldaia, contatore).</div></div>`;
     document.body.appendChild(el); document.body.style.overflow = 'hidden';
     const cv = el.querySelector('canvas'), area = el.querySelector('.dc-area'), hint = el.querySelector('.dc-hint');
-    const box = area.getBoundingClientRect(), W = Math.round(box.width), H = Math.round(box.height), dpr = window.devicePixelRatio || 1;
-    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + 'px'; cv.style.height = H + 'px';
-    const ctx = cv.getContext('2d');
-    let img = null, ops = [], cur = null, mode = 'thin';
+    const dpr = window.devicePixelRatio || 1, ctx = cv.getContext('2d');
+    let img = null, ops = [], cur = null, mode = 'thin', W = 0, H = 0;
     const paint = (c, k) => {
       c.save(); c.scale(k, k); c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = '#111'; c.fillStyle = '#111';
       if (img) { const s = Math.min(W / img.width, H / img.height); c.drawImage(img, (W - img.width * s) / 2, (H - img.height * s) / 2, img.width * s, img.height * s); }
@@ -514,8 +529,17 @@ function drawPad(base) {
       c.restore();
     };
     const redraw = () => { ctx.clearRect(0, 0, cv.width, cv.height); paint(ctx, dpr); hint.hidden = !!(ops.length || img); };
+    // il foglio prende lo spazio disponibile; se si gira il telefono dopo aver disegnato, resta lo stesso foglio, intero e centrato
+    const fit = () => {
+      const box = { width: area.clientWidth, height: area.clientHeight }; if (!box.width || !box.height) return; // spazio dentro il bordo
+      if (!W || (!ops.length && !img)) { W = Math.round(box.width); H = Math.round(box.height); cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+      const k = Math.min(box.width / W, box.height / H);
+      Object.assign(cv.style, { width: W * k + 'px', height: H * k + 'px', left: (box.width - W * k) / 2 + 'px', top: (box.height - H * k) / 2 + 'px' });
+      redraw();
+    };
+    fit(); const onResize = () => setTimeout(fit, 60); window.addEventListener('resize', onResize);
     if (base) { const im = new Image(); im.onload = () => { img = im; redraw(); }; im.src = base; }
-    const pt = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const pt = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
     const setMode = m => { mode = m; el.querySelectorAll('[data-p=thin],[data-p=thick],[data-p=text]').forEach(b => b.classList.toggle('on', b.dataset.p === m)); };
     cv.addEventListener('pointerdown', async e => {
       e.preventDefault(); const p = pt(e);
@@ -532,7 +556,7 @@ function drawPad(base) {
       cur.p.push(p); ctx.save(); ctx.scale(dpr, dpr); ctx.lineCap = 'round'; ctx.strokeStyle = '#111'; ctx.lineWidth = cur.w; ctx.beginPath(); ctx.moveTo(l[0], l[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); ctx.restore();
     });
     const end = () => { cur = null; }; cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
-    const close = v => { el.remove(); document.body.style.overflow = ''; resolve(v); };
+    const close = v => { window.removeEventListener('resize', onResize); el.remove(); document.body.style.overflow = ''; resolve(v); };
     el.addEventListener('click', async e => {
       const b = e.target.closest('[data-p]'); if (!b) return;
       const p = b.dataset.p;
@@ -627,7 +651,8 @@ async function dicoIssue(d) {
   const chk = dicoCheck(d);
   if (chk.err.length) { alert('Prima di emettere completa:\n\n• ' + chk.err.join('\n• ')); return; }
   const yr = (d.date || today()).slice(0, 4), n = nextDicoNum(yr);
-  if (!(await askConfirm(`Emettere la dichiarazione n. ${n}/${yr}?`, 'Dopo non si potrà più modificare. Se serve correggerla farai una nuova dichiarazione che sostituisce questa.', 'Sì, emetti', 'Non ancora', true))) return;
+  const when = d.date && d.date !== today() ? ` Porterà la data del ${fmtD(d.date)}: se non va bene, prima cambiala con "Modifica".` : '';
+  if (!(await askConfirm(`Emettere la dichiarazione n. ${n}/${yr}?`, 'Dopo non si potrà più modificare. Se serve correggerla farai una nuova dichiarazione che sostituisce questa.' + when, 'Sì, emetti', 'Non ancora', true))) return;
   const B = biz(), snap = {};
   ['name', 'tipoSogg', 'nome', 'cognome', 'ragione', 'piva', 'cf', 'via', 'civico', 'cap', 'comune', 'prov', 'phone', 'email', 'address',
     'dcLegale', 'dcRespTec', 'dcCciaa', 'dcRea', 'dcAlbo', 'dcAlboN', 'dcSettore', 'dcLettere', 'dcTimbro', 'dcVisura'].forEach(k => { if (B[k] !== undefined) snap[k] = JSON.parse(JSON.stringify(B[k])); });
@@ -848,8 +873,8 @@ async function makeDicoPdf(d) {
   if (pdfs.length) {
     try { PL = await loadPdfLib(); } catch (e) { alert('Non riesco a unire i PDF allegati (serve internet la prima volta). Il PDF viene fatto senza.'); }
     if (PL) for (const p of pdfs) {
-      try { const sd = await PL.PDFDocument.load(dataUrlBytes(p.data), { ignoreEncryption: true }); srcDocs.push(sd); extra += sd.getPageCount(); }
-      catch (e) { alert(`Non riesco a leggere ${p.label} in PDF: il PDF viene fatto senza. Prova a caricarla come foto.`); }
+      try { const sd = await PL.PDFDocument.load(dataUrlBytes(p.data), { updateMetadata: false }); srcDocs.push(sd); extra += sd.getPageCount(); }
+      catch (e) { alert(`Non riesco a unire ${p.label}: ${/encrypt/i.test(e && e.message || '') ? 'il PDF è protetto da password' : 'il PDF sembra rovinato'}. La dichiarazione viene fatta senza: caricala come foto.`); }
     }
   }
   const { doc, tot } = dicoPdf(d, lib, at, extra);

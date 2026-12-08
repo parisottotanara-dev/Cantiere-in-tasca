@@ -357,7 +357,8 @@ input,textarea,select,[contenteditable="true"]{-webkit-user-select:text;user-sel
 .dc-tools{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px}
 .dc-tools .btn{flex:1 1 auto;padding:8px 6px;font-size:14px;white-space:nowrap}
 .dc-tools .btn.on{background:var(--accent);color:var(--on-accent,#fff)}
-.dc-area{flex:1;min-height:0;position:relative;background-color:#fff;background-image:linear-gradient(#e6ebf1 1px,transparent 1px),linear-gradient(90deg,#e6ebf1 1px,transparent 1px);background-size:20px 20px;border-radius:12px;border:1px solid var(--line);overflow:hidden}
-.dc-area canvas{position:absolute;left:0;top:0;touch-action:none}
+.dc-area{flex:1;min-height:0;position:relative;background:rgba(127,127,127,.18);border-radius:12px;border:1px solid var(--line);overflow:hidden}
+.dc-area canvas{position:absolute;left:0;top:0;touch-action:none;background-color:#fff;background-image:linear-gradient(#e6ebf1 1px,transparent 1px),linear-gradient(90deg,#e6ebf1 1px,transparent 1px);background-size:20px 20px}
+@media (max-width:370px){.dc-tools .ic{display:none}.dc-tools .btn{padding:8px 4px}}
 .dc-hint{position:absolute;left:20px;right:20px;top:40%;text-align:center;color:#8d96a1;font-size:15px;pointer-events:none}
 .mn-seg button{min-width:0}

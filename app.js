@@ -1,7 +1,7 @@
 'use strict';
 /* ================= Utility ================= */
 // Versione dell'app: deve essere uguale al contenuto di version.txt (va aumentata a ogni aggiornamento)
-const APP_VERSION = '7';
+const APP_VERSION = '8';
 const KEY = 'cit.data.v1';
 const $ = (s, r = document) => r.querySelector(s);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -9,6 +9,10 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const EUR = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
 const eur = n => EUR.format(n || 0);
 const sum = a => a.reduce((x, y) => x + (+y || 0), 0);
+/** Primo numero di telefono scritto nel campo ("333 1234567 / 02 7654321" → "3331234567"), con + se internazionale */
+const telFirst = s => { const parts = String(s || '').split(/[\/,;|()]|\s(?:o|oppure|e|uff\.?|ufficio|casa|cell\.?)\s/i).map(x => x.replace(/[^\d+]/g, '').replace(/(?!^)\+/g, '')).filter(x => x.replace(/\D/g, '').length >= 6); return parts.find(x => /^(\+39|0039)?3/.test(x)) || parts[0] || ''; };
+/** Numero per WhatsApp: prefisso internazionale senza + (Italia 39 se manca) */
+const waNum = s => { const t = telFirst(s); if (!t) return ''; if (t.startsWith('+')) return t.slice(1); if (t.startsWith('00')) return t.slice(2); return t.startsWith('39') && t.length > 10 ? t : '39' + t; };
 const pad = n => String(n).padStart(2, '0');
 const MONTHS = ['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'];
 const MSHORT = ['Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu', 'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic'];
@@ -399,7 +403,7 @@ function viewJob(j) {
       ${j.client ? `<div style="margin-top:10px;font-weight:600">${esc(j.client)}</div>` : ''}
       ${j.address ? `<div class="muted small">${esc(j.address)}</div>` : ''}
       <div class="actions">
-        ${j.phone ? `<a class="btn" href="tel:${esc(j.phone.replace(/[^\d+]/g, ''))}">${ICON.phone} Chiama</a>` : ''}
+        ${j.phone ? `<a class="btn" href="tel:${esc(telFirst(j.phone))}">${ICON.phone} Chiama</a>` : ''}
         ${j.address ? `<button class="btn" data-a="mapChoice" data-id="${j.id}">${ICON.map} Mappa</button>` : ''}
         <button class="btn" data-a="editJob" data-id="${j.id}">${ICON.edit} Modifica</button>
         ${j.status === 'programmato' && j.date >= today() && calState(j) !== 'ok' ? `<button class="btn" data-a="addToCal" data-id="${j.id}">${ICON.calendar} ${calState(j) === 'changed' ? 'Aggiorna nel Calendario' : 'Aggiungi al Calendario'}</button>` : ''}

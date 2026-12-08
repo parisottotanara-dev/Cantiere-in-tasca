@@ -42,8 +42,10 @@ function invTotals(f) {
   });
   if (f.bollo) (groups['N1'] = groups['N1'] || { iva: 'N1', imp: 0 }).imp = r2(groups['N1'].imp + 2);
   const rows = Object.values(groups).map(g => ({ ...g, imposta: r2(g.imp * ivaRateOf(g.iva) / 100) }));
-  const imp = r2(sum(rows.map(r => r.imp))), iva = r2(sum(rows.map(r => r.imposta)));
-  return { rows, imp, iva, tot: r2(imp + iva), exempt: r2(sum(rows.filter(r => isNatura(r.iva)).map(r => r.imp))) };
+  const imp = r2(sum(rows.map(r => r.imp))), iva = r2(sum(rows.map(r => r.imposta))), base = r2(imp + iva);
+  // arrotondamento (fatture delle rate: totale uguale al centesimo all'importo incassato); vale solo finché le righe non cambiano
+  const arr = f.arr && f.arrBase === base ? r2(num(f.arr)) : 0;
+  return { rows, imp, iva, arr, tot: r2(base + arr), exempt: r2(sum(rows.filter(r => isNatura(r.iva)).map(r => r.imp))) };
 }
 function nextInvNum(year, except) {
   const n = db.fatture.filter(f => f !== except && f.num && invYear(f) === year).map(f => +f.num);
@@ -151,7 +153,7 @@ function invXml(f) {
 <CessionarioCommittente><DatiAnagrafici>${idCl}<Anagrafica>${anagCl}</Anagrafica></DatiAnagrafici>${sedeXml(f.clVia, f.clCivico, f.clCap, f.clComune, f.clProv)}</CessionarioCommittente>
 </FatturaElettronicaHeader>
 <FatturaElettronicaBody>
-<DatiGenerali><DatiGeneraliDocumento><TipoDocumento>${f.tipoDoc || 'TD01'}</TipoDocumento><Divisa>EUR</Divisa><Data>${f.date}</Data><Numero>${xE(invLabel(f))}</Numero>${f.bollo ? '<DatiBollo><BolloVirtuale>SI</BolloVirtuale><ImportoBollo>2.00</ImportoBollo></DatiBollo>' : ''}<ImportoTotaleDocumento>${xN(T.tot)}</ImportoTotaleDocumento>${causali}</DatiGeneraliDocumento>${coll}</DatiGenerali>
+<DatiGenerali><DatiGeneraliDocumento><TipoDocumento>${f.tipoDoc || 'TD01'}</TipoDocumento><Divisa>EUR</Divisa><Data>${f.date}</Data><Numero>${xE(invLabel(f))}</Numero>${f.bollo ? '<DatiBollo><BolloVirtuale>SI</BolloVirtuale><ImportoBollo>2.00</ImportoBollo></DatiBollo>' : ''}<ImportoTotaleDocumento>${xN(T.tot)}</ImportoTotaleDocumento>${T.arr ? `<Arrotondamento>${xN(T.arr)}</Arrotondamento>` : ''}${causali}</DatiGeneraliDocumento>${coll}</DatiGenerali>
 <DatiBeniServizi>${linee}${riep}</DatiBeniServizi>
 ${pag}
 </FatturaElettronicaBody>
@@ -210,14 +212,16 @@ function invPdf(f, jspdf) {
   });
   doc.setDrawColor(210); doc.setLineWidth(0.3); doc.line(M, y, R, y); y += 6;
   // riepilogo IVA e totale
-  need(18 + T.rows.length * 5);
+  const ay = T.arr ? 5.5 : 0;
+  need(18 + ay + T.rows.length * 5);
   font('bold', 8.5, 110); doc.text('RIEPILOGO IVA', M, y); doc.text('IMPONIBILE', 80, y, { align: 'right' }); doc.text('IMPOSTA', 105, y, { align: 'right' }); y += 5;
   T.rows.forEach(r => { font('normal', 9.5, 40); doc.text(isNatura(r.iva) ? 'Senza IVA (' + r.iva + ')' : 'IVA ' + r.iva + '%', M, y); doc.text(pdfMoney(r.imp), 80, y, { align: 'right' }); doc.text(pdfMoney(r.imposta), 105, y, { align: 'right' }); y += 5; });
   const ty = y - 5 * T.rows.length - 5;
   font('normal', 10, 40); doc.text('Imponibile', 125, ty); doc.text(pdfMoney(T.imp), R - 2, ty, { align: 'right' });
   doc.text('IVA', 125, ty + 5.5); doc.text(pdfMoney(T.iva), R - 2, ty + 5.5, { align: 'right' });
-  doc.setFillColor(...ACC); doc.roundedRect(121, ty + 8, R - 121, 10, 1.5, 1.5, 'F'); font('bold', 12, 255); doc.text('TOTALE', 125, ty + 14.6); doc.text(pdfMoney(T.tot), R - 2, ty + 14.6, { align: 'right' });
-  y = Math.max(y, ty + 22) + 4;
+  if (T.arr) { doc.text('Arrotondamento', 125, ty + 11); doc.text(pdfMoney(T.arr), R - 2, ty + 11, { align: 'right' }); }
+  doc.setFillColor(...ACC); doc.roundedRect(121, ty + 8 + ay, R - 121, 10, 1.5, 1.5, 'F'); font('bold', 12, 255); doc.text('TOTALE', 125, ty + 14.6 + ay); doc.text(pdfMoney(T.tot), R - 2, ty + 14.6 + ay, { align: 'right' });
+  y = Math.max(y, ty + 22 + ay) + 4;
   // note di legge e pagamento
   const notes = [];
   T.rows.filter(r => isNatura(r.iva) && NATURA_RIF[r.iva]).forEach(r => notes.push(NATURA_RIF[r.iva] + '.'));
@@ -338,6 +342,7 @@ function viewInv(f) {
     <div class="card">
       ${T.rows.map(r => `<div class="kv"><span>${isNatura(r.iva) ? 'Imponibile senza IVA (' + r.iva + ')' : 'Imponibile IVA ' + r.iva + '%'}</span><span>${eur(r.imp)}${r.imposta ? ' + ' + eur(r.imposta) : ''}</span></div>`).join('')}
       ${f.bollo ? '<div class="kv"><span>Imposta di bollo (compresa sopra)</span><span>2,00 €</span></div>' : ''}
+      ${T.arr ? `<div class="kv"><span>Arrotondamento</span><span>${T.arr > 0 ? '+' : ''}${eur(T.arr)}</span></div>` : ''}
       <div class="kv" style="font-size:19px"><span><b>Totale documento</b></span><span><b>${eur(T.tot)}</b></span></div>
       ${f.pay ? `<div class="kv"><span>Pagamento</span><span>${esc((MOD_PAG.find(m => m[0] === f.pay) || ['', ''])[1])}${f.scadenza ? ' · entro ' + esc(fmtD(f.scadenza)) : ''}</span></div>` : ''}
     </div>
