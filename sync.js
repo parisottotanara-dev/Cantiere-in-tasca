@@ -212,6 +212,10 @@ async function syLogout() {
   syUnlisten(); SY.st = null; await sySaveState(true);
   try { if (SY.auth) await SY.auth.signOut(); } catch (e) {}
   await syClearDevice();
+  // il dispositivo torna come al primo avvio: si sceglie di nuovo il mestiere e come iniziare
+  delete db.settings.trade; delete db.settings.trialStart; save();
+  if (typeof W !== 'undefined') W.step = null;
+  if (typeof applyTheme === 'function') applyTheme(true);
   syStatus('off'); render(); toast('Sei uscito dall\'account');
 }
 
