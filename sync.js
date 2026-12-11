@@ -126,7 +126,7 @@ async function syOnUser(u) {
 const SY_ERR = {
   'auth/invalid-credential': 'Email o password sbagliate.', 'auth/wrong-password': 'Password sbagliata.', 'auth/user-not-found': 'Non esiste un account con questa email: tocca "Crea un nuovo account".',
   'auth/invalid-login-credentials': 'Email o password sbagliate.', 'auth/email-already-in-use': 'Esiste già un account con questa email: tocca "Entra".',
-  'auth/weak-password': 'La password deve avere almeno 6 caratteri.', 'auth/invalid-email': 'L\'email non è scritta bene.', 'auth/missing-password': 'Scrivi la password.',
+  'auth/weak-password': 'Per un nuovo account la password deve avere almeno 8 caratteri, con lettere e numeri.', 'auth/invalid-email': 'L\'email non è scritta bene.', 'auth/missing-password': 'Scrivi la password.',
   'auth/network-request-failed': 'Manca la connessione a internet. Riprova quando c\'è campo.', 'auth/too-many-requests': 'Troppi tentativi: aspetta qualche minuto e riprova.',
   'auth/unauthorized-domain': 'Questo indirizzo dell\'app non è autorizzato nel servizio Firebase (vedi la guida, passo "Domini autorizzati").',
   'auth/operation-not-allowed': 'Questo tipo di accesso non è attivo nel servizio Firebase (vedi la guida, passo "Accesso").',
@@ -157,10 +157,10 @@ function syEmailForm() {
   el.className = 'sheet-wrap sy-email';
   el.innerHTML = `<div class="sheet" role="dialog" aria-label="Accedi con email">
     <div class="sheet-head"><span></span><strong>Accedi con email</strong><button type="button" class="link bold" data-x>Chiudi</button></div>
-    <form class="sheet-body" onsubmit="return false">
+    <form class="sheet-body">
       <p class="small muted" style="margin:0 0 12px">La prima volta tocca <b>Crea un nuovo account</b>. Sugli altri dispositivi usa la stessa email e password e tocca <b>Entra</b>.</p>
       <label>Email<input name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
-      <label>Password<input name="pw" type="password" autocomplete="current-password" placeholder="Almeno 6 caratteri"></label>
+      <label>Password<input name="pw" type="password" autocomplete="current-password" placeholder="Almeno 8 caratteri, lettere e numeri"></label>
       <div class="small out" data-err style="margin:-4px 0 10px"></div>
       <button type="button" class="btn solid full" data-in>Entra</button>
       <button type="button" class="btn full" data-new style="margin-top:8px">Crea un nuovo account</button>
@@ -179,7 +179,7 @@ function syEmailForm() {
   el.addEventListener('click', e => { if (e.target === el) closeSyEmail(); });
   el.querySelector('[data-in]').onclick = e => run(v => SY.auth.signInWithEmailAndPassword(v.email, v.pw), e.currentTarget);
   el.querySelector('[data-new]').onclick = e => run(v => {
-    if (v.pw.length < 6) throw { code: 'auth/weak-password' };
+    if (v.pw.length < 8 || !/[a-z]/i.test(v.pw) || !/\d/.test(v.pw)) throw { code: 'auth/weak-password' };
     return SY.auth.createUserWithEmailAndPassword(v.email, v.pw);
   }, e.currentTarget);
   el.querySelector('[data-reset]').onclick = e => run(async v => {
@@ -417,7 +417,8 @@ async function syCommit(part, st) {
     for (let i = 0; i < part.length; i++) {
       const [k, v] = part[i], x = snaps[i].exists ? snaps[i].data() : null, known = st.h[k];
       const rj = x && !x.del ? x.j : null, rh = rj != null ? syHash(rj) : null;
-      if (rj == null || rh === known) { // nessuno l'ha cambiata nel frattempo
+      let rOk = true; if (rj != null && rh !== known) { try { rOk = recSafe(JSON.parse(rj)); } catch (e) { rOk = false; } }
+      if (rj == null || rh === known || !rOk) { // nessuno l'ha cambiata nel frattempo (o online c'è qualcosa di non valido: si sostituisce)
         t.set(col.doc(k), v ? { j: v.j, ts: TS, del: false } : { j: '', ts: TS, del: true });
         out.push({ k, h: v ? v.h : null, j: v ? v.j : null }); continue;
       }
@@ -482,6 +483,7 @@ async function syPullAtt(ids) {
       if (!d0.exists) continue;
       let s = d0.data().d; const n = d0.data().n || 1;
       for (let i = 1; i < n; i++) s += (await col.doc(id + '_' + i).get()).data().d;
+      if (!attSafe(id, s)) continue; // non è un'immagine o un PDF: non entra
       await idbSet('att:' + id, s);
       if (SY.st !== st) return;
       st.att[id] = 1; got++;
@@ -520,6 +522,7 @@ function syApply(docs) {
     if (c === 'settings') {
       if (x.del) continue;
       const rh = syHash(x.j); if (rh === h[k]) continue;
+      if (!recSafe(JSON.parse(x.j))) continue; // dati non validi: non entrano
       const lj = JSON.stringify(sySettings()), lh = syHash(lj);
       if (lh !== rh && h[k] !== undefined && lh !== h[k]) continue; // cambiate anche qui e non ancora inviate: vincono quelle di qui
       if (lh !== rh) { syApplySettings(JSON.parse(x.j)); changed++; }
@@ -538,6 +541,7 @@ function syApply(docs) {
     if (lh === rh) { h[k] = rh; sySetBase(k, x.j); continue; } // identica
     if (h[k] !== undefined && lh !== h[k]) continue; // modificata (o eliminata) qui e non ancora inviata
     const r = JSON.parse(x.j);
+    if (!r || typeof r !== 'object' || r.id !== id || !recSafe(r)) continue; // dati non validi: non entrano
     if (cur) { Object.keys(cur).forEach(kk => delete cur[kk]); Object.assign(cur, r); }
     else { db[c].push(r); idx[c].set(id, r); }
     h[k] = rh; sySetBase(k, x.j); changed++;

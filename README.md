@@ -45,6 +45,15 @@ Nella pagina del lavoro e della bolla: **+ Prima**, **+ Durante**, **+ Dopo** (f
 - `app.js`, `preventivi.js`, `bolle.js`, `fatture.js`, `promemoria.js`, `dacomprare.js` — le funzioni dell'app.
 
 ## Librerie
-- [jsPDF](https://github.com/parallax/jsPDF) 2.5.2 (licenza MIT, in `vendor/`) per i PDF.
+- [jsPDF](https://github.com/parallax/jsPDF) 4.2.1 (licenza MIT, in `vendor/`) per i PDF.
 - [pdf-lib](https://github.com/Hopding/pdf-lib) 1.17.1 (licenza MIT, in `vendor/`) per unire al PDF della dichiarazione la visura e il progetto in PDF.
 - [Firebase JS SDK](https://github.com/firebase/firebase-js-sdk) 11.10.0 (licenza Apache 2.0, in `vendor/`) per account e sincronizzazione.
+
+## Sicurezza
+- **Copyright**: vedi `LICENSE` (tutti i diritti riservati). Il codice di un'app web si può sempre scaricare dal browser; la protezione vera è nei servizi (vedi GUIDA-ACCOUNT.md, passo 7).
+- **Dati**: ognuno vede solo i propri (regole in `firestore.rules`, che accettano solo le schede dell'app). Uscendo dall'account i dati vengono tolti dal dispositivo.
+- **Nella pagina**: regola CSP in `index.html` (si caricano programmi solo dall'app e dai servizi Google dell'account, quindi un testo con dentro del codice non viene mai eseguito); l'app non si apre dentro pagine di altri siti; i moduli non inviano nulla.
+- **Backup**: un file di backup modificato per infilare codice viene rifiutato; gli allegati che sono pagine web vengono lasciati fuori. Lo stesso controllo vale per i dati che arrivano dalla sincronizzazione.
+- **Password**: per i nuovi account almeno 8 caratteri con lettere e numeri.
+- Se si aggiunge un servizio esterno (es. pagamenti) va aggiunto anche alla regola CSP in `index.html`.
+

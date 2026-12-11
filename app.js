@@ -1,8 +1,30 @@
 'use strict';
 /* ================= Utility ================= */
 // Versione dell'app: deve essere uguale al contenuto di version.txt (va aumentata a ogni aggiornamento)
-const APP_VERSION = '9';
+const APP_VERSION = '10';
 const KEY = 'cit.data.v1';
+/* ---------- Sicurezza ---------- */
+// l'app non si lascia aprire dentro la pagina di un altro sito (per non farti toccare pulsanti nascosti)
+if (window.top !== window.self) { try { window.top.location = window.self.location.href; } catch (e) { document.documentElement.innerHTML = ''; throw new Error('incorniciata'); } }
+// i moduli non vengono mai "inviati" da nessuna parte: si salvano da soli
+document.addEventListener('submit', e => e.preventDefault(), true);
+/* Dati che arrivano da fuori (file di backup, sincronizzazione): gli identificativi finiscono dentro
+   la pagina, quindi devono essere solo lettere, numeri, - e _; i file allegati che sono pagine web o programmi vengono lasciati fuori. */
+const SAFE_ID = /^[A-Za-z0-9_-]{0,64}$/;
+function recSafe(r, depth = 0) {
+  if (depth > 12) return false;
+  if (!r || typeof r !== 'object') return true;
+  if (Array.isArray(r)) return r.every(x => recSafe(x, depth + 1));
+  for (const [k, v] of Object.entries(r)) {
+    if ((k === 'id' || k === 'ref' || k === 'replacedBy' || /^[a-z]+Id$/.test(k)) && v != null && typeof v !== 'object' && !SAFE_ID.test(String(v))) return false;
+    if (k === 'jobIds' && Array.isArray(v) && !v.every(x => SAFE_ID.test(String(x)))) return false;
+    if (k === 'days' && v && typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).every(x => /^\d{4}-\d{2}-\d{2}$/.test(x))) return false;
+    if (v && typeof v === 'object' && !recSafe(v, depth + 1)) return false;
+  }
+  return true;
+}
+const attSafe = (k, v) => SAFE_ID.test(k) && typeof v === 'string' && /^data:([\w.+-]+\/[\w.+-]+)?(;[\w.+-]+=[^;,]*)*;base64,[A-Za-z0-9+/=]*$/.test(v)
+  && !/^data:(text\/html|image\/svg|application\/xhtml|text\/xml|application\/xml|text\/javascript|application\/javascript)/i.test(v);
 const $ = (s, r = document) => r.querySelector(s);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -745,7 +767,7 @@ function openSheet(title, body, cfg) {
   el.innerHTML = `<div class="sheet" role="dialog" aria-label="${esc(title)}">
     <div class="sheet-head"><span class="saved" data-saved></span><strong>${esc(title)}</strong>
       <button type="button" class="link bold" data-x>Fine</button></div>
-    <form class="sheet-body" autocomplete="off" onsubmit="return false">${body}
+    <form class="sheet-body" autocomplete="off">${body}
       <p class="muted small" style="text-align:center;margin:4px 0 0">Le modifiche si salvano da sole.</p>
       <button type="button" class="btn solid full" data-x>Fine</button>
       ${cfg.noDelete ? '' : '<button type="button" class="btn danger full" data-del>Elimina</button>'}</form></div>`;
@@ -1211,8 +1233,12 @@ $('#importFile').addEventListener('change', async e => {
   try {
     const d = JSON.parse(await file.text());
     if (!d || !Array.isArray(d.jobs)) throw new Error('formato');
+    const colls = ['jobs', 'quotes', 'todo', 'bolle', 'fatture', 'materials', 'moves', 'manut', 'dico'];
+    if (!colls.every(c => d[c] == null || (Array.isArray(d[c]) && recSafe(d[c]))) || !recSafe(d.settings || {})) {
+      alert('Questo file di backup è stato modificato o è rovinato: per sicurezza non lo ripristino.'); return;
+    }
     if (!confirm(`Ripristinare il backup? (${d.jobs.length} lavori, ${(d.materials || []).length} materiali). I dati attuali verranno sostituiti${typeof syncOn === 'function' && syncOn() ? ', anche nell\'account e sugli altri dispositivi' : ''}.`)) return;
-    for (const [k, v] of Object.entries(d.attData || {})) { try { await idbSet('att:' + k, v); } catch (e) {} }
+    for (const [k, v] of Object.entries(d.attData || {})) { if (!attSafe(k, v)) continue; try { await idbSet('att:' + k, v); } catch (e) {} } // le pagine web non entrano
     const keepR = { trade: db.settings.trade, trialStart: db.settings.trialStart, hideInstall: db.settings.hideInstall };
     db = normalize(d);
     if (keepR.trade) db.settings.trade = keepR.trade;
